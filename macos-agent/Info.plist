@@ -6,6 +6,8 @@
     <string>es</string>
     <key>CFBundleExecutable</key>
     <string>PixelDeckAgent</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>dev.pixeldeck.macos-agent</string>
     <key>CFBundleInfoDictionaryVersion</key>
@@ -15,9 +17,9 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>1.1.0</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
@@ -29,7 +31,7 @@
         <string>_pixeldeck._tcp</string>
     </array>
     <key>NSAppleEventsUsageDescription</key>
-    <string>PixelDeck necesita controlar Spotify y el volumen del sistema mediante AppleScript.</string>
+    <string>PixelDeck necesita controlar Spotify, Apple Music y Terminal mediante AppleEvents.</string>
     <key>NSHumanReadableCopyright</key>
     <string>Copyright © 2026 PixelDeck</string>
 </dict>

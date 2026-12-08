@@ -7,6 +7,9 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Message
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -19,7 +22,6 @@ import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mail
 import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.Message
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.MusicNote
@@ -32,8 +34,6 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Videocam
-import androidx.compose.material.icons.rounded.VolumeDown
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -52,11 +52,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.security.MessageDigest
 
 object OledColors {
     val PureBlack = Color(0xFF000000)
@@ -163,14 +163,23 @@ fun rememberOledPixelShift(maxShiftDp: Dp = 4.dp, intervalMs: Long = 45_000L): P
     return xDp to yDp
 }
 
+/**
+ * Memory-bounded (16 MB) bitmap cache keyed by collision-free SHA-256 digests instead of 32-bit `String.hashCode()`.
+ */
 object Base64BitmapCache {
-    private val cache = LruCache<Int, ImageBitmap>(64)
+    private const val MAX_CACHE_KB = 16 * 1024 // 16 MB
+
+    private val cache = object : LruCache<String, ImageBitmap>(MAX_CACHE_KB) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int {
+            return maxOf(1, (value.width * value.height * 4) / 1024)
+        }
+    }
 
     suspend fun decode(base64: String?): ImageBitmap? {
         if (base64.isNullOrBlank()) return null
-        val key = base64.hashCode()
-        cache.get(key)?.let { return it }
         return withContext(Dispatchers.Default) {
+            val key = sha256Hex(base64)
+            cache.get(key)?.let { return@withContext it }
             runCatching {
                 val bytes = Base64.decode(base64, Base64.DEFAULT)
                 val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
@@ -180,6 +189,11 @@ object Base64BitmapCache {
                 bmp
             }.getOrNull()
         }
+    }
+
+    private fun sha256Hex(input: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(input.encodeToByteArray())
+        return digest.joinToString("") { "%02x".format(it) }
     }
 }
 
@@ -197,8 +211,8 @@ fun sfSymbolToVectorFallback(symbolName: String?): ImageVector = when (symbolNam
     "playpause.fill", "play.fill" -> Icons.Rounded.PlayArrow
     "forward.end.fill" -> Icons.Rounded.SkipNext
     "backward.end.fill" -> Icons.Rounded.SkipPrevious
-    "speaker.wave.3.fill" -> Icons.Rounded.VolumeUp
-    "speaker.wave.1.fill" -> Icons.Rounded.VolumeDown
+    "speaker.wave.3.fill" -> Icons.AutoMirrored.Rounded.VolumeUp
+    "speaker.wave.1.fill" -> Icons.AutoMirrored.Rounded.VolumeDown
     "mic.slash.fill" -> Icons.Rounded.MicOff
     "mic.fill" -> Icons.Rounded.Mic
     "cpu.fill" -> Icons.Rounded.Memory
@@ -210,7 +224,7 @@ fun sfSymbolToVectorFallback(symbolName: String?): ImageVector = when (symbolNam
     "folder.fill" -> Icons.Rounded.Folder
     "doc.text.fill" -> Icons.Rounded.Description
     "globe" -> Icons.Rounded.Public
-    "message.fill" -> Icons.Rounded.Message
+    "message.fill" -> Icons.AutoMirrored.Rounded.Message
     "envelope.fill" -> Icons.Rounded.Mail
     "calendar" -> Icons.Rounded.CalendarMonth
     "video.fill" -> Icons.Rounded.Videocam

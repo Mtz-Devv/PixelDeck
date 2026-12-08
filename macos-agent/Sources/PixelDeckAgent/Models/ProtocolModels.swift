@@ -3,6 +3,11 @@ import Foundation
 // MARK: - Message Types
 
 enum MessageType: String, Codable, Sendable {
+    // Cryptographic Handshake & Transport
+    case serverHello = "SERVER_HELLO"
+    case clientHello = "CLIENT_HELLO"
+    case encrypted = "ENCRYPTED"
+
     // Pixel -> Mac
     case authRequest = "AUTH_REQUEST"
     case executeAction = "EXECUTE_ACTION"
@@ -17,6 +22,7 @@ enum MessageType: String, Codable, Sendable {
     case systemMetrics = "SYSTEM_METRICS"
     case mediaState = "MEDIA_STATE"
     case macNotification = "MAC_NOTIFICATION"
+    case notificationDismissed = "NOTIFICATION_DISMISSED"
     case actionAck = "ACTION_ACK"
 }
 
@@ -40,6 +46,25 @@ struct InboundHeader: Decodable, Sendable {
 }
 
 struct EmptyPayload: Codable, Sendable {}
+
+// MARK: - Handshake & Encryption Payloads
+
+struct ServerHelloPayload: Codable, Sendable {
+    let ephemeralPublicKey: String
+    let identityPublicKey: String
+    let serverNonce: String
+    let signature: String
+}
+
+struct ClientHelloPayload: Codable, Sendable {
+    let ephemeralPublicKey: String
+    let clientNonce: String
+}
+
+struct EncryptedEnvelopePayload: Codable, Sendable {
+    let iv: String
+    let ct: String
+}
 
 // MARK: - Pixel -> Mac Payloads
 
@@ -108,8 +133,33 @@ struct SystemMetricsPayload: Codable, Sendable, Equatable {
     let ramUsedGb: Double
     let ramTotalGb: Double
     let tempCelsius: Double
+    let outputVolume: Int
+    let isMicMuted: Bool
 
-    static let zero = SystemMetricsPayload(cpuPercent: 0, ramUsedGb: 0, ramTotalGb: 0, tempCelsius: 0)
+    init(
+        cpuPercent: Double,
+        ramUsedGb: Double,
+        ramTotalGb: Double,
+        tempCelsius: Double,
+        outputVolume: Int = 50,
+        isMicMuted: Bool = false
+    ) {
+        self.cpuPercent = cpuPercent
+        self.ramUsedGb = ramUsedGb
+        self.ramTotalGb = ramTotalGb
+        self.tempCelsius = tempCelsius
+        self.outputVolume = outputVolume
+        self.isMicMuted = isMicMuted
+    }
+
+    static let zero = SystemMetricsPayload(
+        cpuPercent: 0,
+        ramUsedGb: 0,
+        ramTotalGb: 0,
+        tempCelsius: 0,
+        outputVolume: 50,
+        isMicMuted: false
+    )
 }
 
 struct MediaStatePayload: Codable, Sendable, Equatable {
@@ -119,7 +169,41 @@ struct MediaStatePayload: Codable, Sendable, Equatable {
     let album: String
     let durationMs: Int64
     let progressMs: Int64
+    let artworkId: String?
     let artworkBase64: String?
+
+    init(
+        isPlaying: Bool,
+        track: String,
+        artist: String,
+        album: String,
+        durationMs: Int64,
+        progressMs: Int64,
+        artworkId: String? = nil,
+        artworkBase64: String? = nil
+    ) {
+        self.isPlaying = isPlaying
+        self.track = track
+        self.artist = artist
+        self.album = album
+        self.durationMs = durationMs
+        self.progressMs = progressMs
+        self.artworkId = artworkId
+        self.artworkBase64 = artworkBase64
+    }
+
+    func withoutInlineArtwork() -> MediaStatePayload {
+        MediaStatePayload(
+            isPlaying: isPlaying,
+            track: track,
+            artist: artist,
+            album: album,
+            durationMs: durationMs,
+            progressMs: progressMs,
+            artworkId: artworkId,
+            artworkBase64: nil
+        )
+    }
 
     static let idle = MediaStatePayload(
         isPlaying: false,
@@ -128,6 +212,7 @@ struct MediaStatePayload: Codable, Sendable, Equatable {
         album: "",
         durationMs: 0,
         progressMs: 0,
+        artworkId: nil,
         artworkBase64: nil
     )
 }

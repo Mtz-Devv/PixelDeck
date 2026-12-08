@@ -14,7 +14,7 @@ struct PixelDeckAgentMain {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPopoverDelegate {
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
     private var editorWindow: NSWindow?
@@ -45,6 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let popover = NSPopover()
         popover.behavior = .transient
         popover.animates = true
+        popover.delegate = self
         popover.contentViewController = NSHostingController(
             rootView: MenuBarPopoverView(
                 coordinator: coordinator,
@@ -59,7 +60,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         )
         self.popover = popover
 
-        // Update status bar icon badge based on client connection state
         coordinator.$connectedClients
             .receive(on: DispatchQueue.main)
             .sink { [weak self] clients in
@@ -83,6 +83,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    func popoverWillShow(_ notification: Notification) {
+        coordinator.setPopoverVisible(true)
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        coordinator.setPopoverVisible(false)
+    }
+
     private func openDeckEditor() {
         if let existing = editorWindow {
             existing.makeKeyAndOrderFront(nil)
@@ -94,7 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let window = NSWindow(contentViewController: hosting)
         window.title = "PixelDeck — Editor de Deck"
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-        window.setContentSize(NSSize(width: 1120, height: 680))
+        window.setContentSize(NSSize(width: 1140, height: 690))
         window.center()
         window.isReleasedWhenClosed = false
         window.delegate = self
@@ -104,7 +112,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    func windowWillClose(_ notification: Notification) {
-        // Keep agent alive in menu bar when editor window closes
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard sender === editorWindow, coordinator.hasUnsavedEditorChanges else {
+            return true
+        }
+
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Tienes cambios sin guardar en el Editor de Deck"
+        alert.informativeText = "¿Quieres guardar y sincronizar tus cambios con el Pixel antes de cerrar?"
+        alert.addButton(withTitle: "Guardar y Sincronizar")
+        alert.addButton(withTitle: "Descartar cambios")
+        alert.addButton(withTitle: "Cancelar")
+
+        let response = alert.runModal()
+        switch response {
+        case .alertFirstButtonReturn:
+            coordinator.commitPendingEditorChanges?()
+            return true
+        case .alertSecondButtonReturn:
+            coordinator.discardEditorChanges()
+            return true
+        default:
+            return false
+        }
     }
 }

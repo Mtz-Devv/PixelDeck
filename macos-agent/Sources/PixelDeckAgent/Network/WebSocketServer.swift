@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Network
 
@@ -18,6 +19,11 @@ enum ServerInboundEvent: Sendable {
 }
 
 final class WebSocketServer: @unchecked Sendable {
+    static let maxInboundFrameBytes = 64 * 1024 // 64 KB cap against DoS
+    static let maxConcurrentSessions = 8
+    static let unauthenticatedMaxLifetime: TimeInterval = 90.0
+    static let authenticatedIdleTimeout: TimeInterval = 20.0
+
     private let queue = DispatchQueue(label: "dev.pixeldeck.websocket.server", qos: .userInitiated)
     private var listener: NWListener?
     private var sessions: [UUID: ClientSession] = [:]
@@ -26,6 +32,7 @@ final class WebSocketServer: @unchecked Sendable {
     private let preferredPort: UInt16
     private let serviceType = "_pixeldeck._tcp"
     private let serverDisplayName: String
+    private let identityKey: P256.Signing.PrivateKey
 
     private let onListenerStateChange: @Sendable (Bool, UInt16, String?) -> Void
     private let onClientsChanged: @Sendable ([ConnectedClientInfo]) -> Void
@@ -33,11 +40,13 @@ final class WebSocketServer: @unchecked Sendable {
 
     init(
         preferredPort: UInt16 = 8765,
+        identityKey: P256.Signing.PrivateKey,
         onListenerStateChange: @escaping @Sendable (Bool, UInt16, String?) -> Void,
         onClientsChanged: @escaping @Sendable ([ConnectedClientInfo]) -> Void,
         onInboundEvent: @escaping @Sendable (ServerInboundEvent) -> Void
     ) {
         self.preferredPort = preferredPort
+        self.identityKey = identityKey
         self.serverDisplayName = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
         self.onListenerStateChange = onListenerStateChange
         self.onClientsChanged = onClientsChanged
@@ -78,6 +87,12 @@ final class WebSocketServer: @unchecked Sendable {
         }
     }
 
+    func disconnectClient(clientId: UUID, afterDelay delay: TimeInterval = 0.2) {
+        queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+            self?.removeSession(id: clientId)
+        }
+    }
+
     func disconnectAllAuthenticated() {
         queue.async { [weak self] in
             guard let self else { return }
@@ -92,20 +107,20 @@ final class WebSocketServer: @unchecked Sendable {
 
     func send<P: Codable & Sendable>(to clientId: UUID, type: MessageType, payload: P) {
         let envelope = WireEnvelope(type: type, payload: payload)
-        guard let data = try? JSONEncoder().encode(envelope) else { return }
+        guard let innerData = try? JSONEncoder().encode(envelope) else { return }
         queue.async { [weak self] in
             guard let self, let session = self.sessions[clientId] else { return }
-            self.sendRaw(data, over: session.connection)
+            self.sendSessionData(innerData, to: session)
         }
     }
 
     func broadcast<P: Codable & Sendable>(type: MessageType, payload: P) {
         let envelope = WireEnvelope(type: type, payload: payload)
-        guard let data = try? JSONEncoder().encode(envelope) else { return }
+        guard let innerData = try? JSONEncoder().encode(envelope) else { return }
         queue.async { [weak self] in
             guard let self else { return }
             for session in self.sessions.values where session.isAuthenticated {
-                self.sendRaw(data, over: session.connection)
+                self.sendSessionData(innerData, to: session)
             }
         }
     }
@@ -115,11 +130,11 @@ final class WebSocketServer: @unchecked Sendable {
     private func startListener(port: NWEndpoint.Port?) {
         let parameters = NWParameters.tcp
         parameters.allowLocalEndpointReuse = true
-        parameters.includePeerToPeer = true
+        parameters.includePeerToPeer = false // Restrict strictly to trusted local LAN, never AWDL peer-to-peer
 
         let wsOptions = NWProtocolWebSocket.Options()
         wsOptions.autoReplyPing = true
-        wsOptions.maximumMessageSize = 8 * 1024 * 1024 // 8 MB
+        wsOptions.maximumMessageSize = Self.maxInboundFrameBytes
         parameters.defaultProtocolStack.applicationProtocols.insert(wsOptions, at: 0)
 
         do {
@@ -132,7 +147,7 @@ final class WebSocketServer: @unchecked Sendable {
 
             let sanitizedName = "PixelDeck-\(serverDisplayName)"
             var txtRecord = NWTXTRecord()
-            txtRecord["version"] = "1"
+            txtRecord["version"] = "1.1"
             txtRecord["host"] = serverDisplayName
 
             newListener.service = NWListener.Service(
@@ -149,7 +164,6 @@ final class WebSocketServer: @unchecked Sendable {
                     let actualPort = newListener.port?.rawValue ?? self.preferredPort
                     self.onListenerStateChange(true, actualPort, nil)
                 case .failed(let error):
-                    // If preferred port failed (e.g., EADDRINUSE), retry on ephemeral port
                     if port != nil {
                         newListener.cancel()
                         self.startListener(port: nil)
@@ -179,7 +193,24 @@ final class WebSocketServer: @unchecked Sendable {
     }
 
     private func handleNewConnection(_ connection: NWConnection) {
-        let session = ClientSession(connection: connection)
+        // Enforce concurrent session cap against resource exhaustion
+        if sessions.count >= Self.maxConcurrentSessions {
+            if let oldestUnauth = sessions.values
+                .filter({ !$0.isAuthenticated })
+                .min(by: { $0.connectedAt < $1.connectedAt }) {
+                removeSession(id: oldestUnauth.id)
+            } else {
+                connection.cancel()
+                return
+            }
+        }
+
+        guard let handshake = try? ServerCryptoHandshake(identityKey: identityKey) else {
+            connection.cancel()
+            return
+        }
+
+        let session = ClientSession(connection: connection, pendingHandshake: handshake)
         let sessionId = session.id
         sessions[sessionId] = session
 
@@ -187,6 +218,7 @@ final class WebSocketServer: @unchecked Sendable {
             guard let self else { return }
             switch state {
             case .ready:
+                self.sendCleartextServerHello(handshake.serverHello, over: connection)
                 self.receiveNextMessage(for: sessionId)
             case .failed, .cancelled:
                 self.removeSession(id: sessionId)
@@ -196,6 +228,23 @@ final class WebSocketServer: @unchecked Sendable {
         }
 
         connection.start(queue: queue)
+    }
+
+    private func sendCleartextServerHello(_ hello: ServerHelloPayload, over connection: NWConnection) {
+        let envelope = WireEnvelope(type: .serverHello, payload: hello)
+        guard let data = try? JSONEncoder().encode(envelope) else { return }
+        sendRaw(data, over: connection)
+    }
+
+    private func sendSessionData(_ innerData: Data, to session: ClientSession) {
+        guard let cipher = session.cipherSession else {
+            return
+        }
+        guard let encryptedPayload = try? cipher.seal(innerData),
+              let outerData = try? JSONEncoder().encode(WireEnvelope(type: .encrypted, payload: encryptedPayload)) else {
+            return
+        }
+        sendRaw(outerData, over: session.connection)
     }
 
     private func receiveNextMessage(for clientId: UUID) {
@@ -214,19 +263,17 @@ final class WebSocketServer: @unchecked Sendable {
                 case .close:
                     self.removeSession(id: clientId)
                     return
-                case .ping:
-                    self.touchSession(clientId)
-                case .pong:
+                case .ping, .pong:
                     self.touchSession(clientId)
                 case .text, .binary:
                     if let data = content, !data.isEmpty {
-                        self.handleInboundData(data, from: clientId)
+                        self.handleOuterFrame(data, from: clientId)
                     }
                 default:
                     break
                 }
             } else if let data = content, !data.isEmpty {
-                self.handleInboundData(data, from: clientId)
+                self.handleOuterFrame(data, from: clientId)
             }
 
             if isComplete || error == nil {
@@ -235,9 +282,47 @@ final class WebSocketServer: @unchecked Sendable {
         }
     }
 
-    private func handleInboundData(_ data: Data, from clientId: UUID) {
-        guard let session = sessions[clientId] else { return }
-        session.lastActivity = Date()
+    private func handleOuterFrame(_ data: Data, from clientId: UUID) {
+        guard data.count <= Self.maxInboundFrameBytes,
+              let session = sessions[clientId] else { return }
+
+        let decoder = JSONDecoder()
+        guard let header = try? decoder.decode(InboundHeader.self, from: data) else {
+            return
+        }
+
+        switch header.type {
+        case .clientHello:
+            guard session.cipherSession == nil,
+                  let handshake = session.pendingHandshake,
+                  let envelope = try? decoder.decode(WireEnvelope<ClientHelloPayload>.self, from: data),
+                  let establishedCipher = try? handshake.complete(clientHello: envelope.payload) else {
+                removeSession(id: clientId)
+                return
+            }
+            session.cipherSession = establishedCipher
+            session.pendingHandshake = nil
+            session.lastActivity = Date()
+
+        case .encrypted:
+            guard let cipher = session.cipherSession,
+                  let outer = try? decoder.decode(WireEnvelope<EncryptedEnvelopePayload>.self, from: data),
+                  let innerData = try? cipher.open(outer.payload) else {
+                removeSession(id: clientId)
+                return
+            }
+            handleDecryptedData(innerData, from: clientId, session: session)
+
+        default:
+            // Reject any unencrypted application frame to enforce mandatory E2EE
+            removeSession(id: clientId)
+        }
+    }
+
+    private func handleDecryptedData(_ data: Data, from clientId: UUID, session: ClientSession) {
+        if session.isAuthenticated {
+            session.lastActivity = Date()
+        }
 
         let decoder = JSONDecoder()
         guard let header = try? decoder.decode(InboundHeader.self, from: data) else {
@@ -247,7 +332,9 @@ final class WebSocketServer: @unchecked Sendable {
         switch header.type {
         case .ping:
             send(to: clientId, type: .pong, payload: EmptyPayload())
-            notifyClientsChanged()
+            if session.isAuthenticated {
+                notifyClientsChanged()
+            }
 
         case .authRequest:
             if let envelope = try? decoder.decode(WireEnvelope<AuthRequestPayload>.self, from: data) {
@@ -291,7 +378,8 @@ final class WebSocketServer: @unchecked Sendable {
     }
 
     private func touchSession(_ clientId: UUID) {
-        sessions[clientId]?.lastActivity = Date()
+        guard let session = sessions[clientId], session.isAuthenticated else { return }
+        session.lastActivity = Date()
     }
 
     private func removeSession(id: UUID) {
@@ -309,7 +397,14 @@ final class WebSocketServer: @unchecked Sendable {
             guard let self else { return }
             let now = Date()
             let staleIds = self.sessions.values
-                .filter { now.timeIntervalSince($0.lastActivity) > 20.0 }
+                .filter { session in
+                    if session.isAuthenticated {
+                        return now.timeIntervalSince(session.lastActivity) > Self.authenticatedIdleTimeout
+                    } else {
+                        // Unauthenticated sessions have a strict max wall-clock lifetime even if sending PING
+                        return now.timeIntervalSince(session.connectedAt) > Self.unauthenticatedMaxLifetime
+                    }
+                }
                 .map(\.id)
             for id in staleIds {
                 self.removeSession(id: id)
@@ -352,8 +447,11 @@ private final class ClientSession {
     var lastActivity = Date()
     var isAuthenticated = false
     var deviceName = "Android Pixel"
+    var pendingHandshake: ServerCryptoHandshake?
+    var cipherSession: SymmetricCipherSession?
 
-    init(connection: NWConnection) {
+    init(connection: NWConnection, pendingHandshake: ServerCryptoHandshake) {
         self.connection = connection
+        self.pendingHandshake = pendingHandshake
     }
 }

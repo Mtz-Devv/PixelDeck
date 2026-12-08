@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import Darwin
 import Foundation
+import ServiceManagement
 
 @MainActor
 final class AgentCoordinator: ObservableObject {
@@ -10,9 +11,12 @@ final class AgentCoordinator: ObservableObject {
     @Published var serverPort: UInt16 = 8765
     @Published var serverError: String?
     @Published var localIPAddress: String = "127.0.0.1"
-    @Published var pairingPIN: String = "----"
+    @Published var pairingPIN: String = "------"
+    @Published var pinExpiresAt: Date = Date().addingTimeInterval(300)
+    @Published var serverFingerprint: String = ""
     @Published var connectedClients: [ConnectedClientInfo] = []
-    @Published var pairedDevicesCount: Int = 0
+    @Published var pairedDevices: [PairedDevice] = []
+    @Published var launchAtLoginEnabled: Bool = false
 
     // Live Telemetry & Media State
     @Published var metrics: SystemMetricsPayload = .zero
@@ -20,11 +24,17 @@ final class AgentCoordinator: ObservableObject {
     @Published var hasAccessibilityPermission: Bool = false
     @Published var lastActionStatus: String?
 
-    // Deck Configuration
+    // Deck Configuration & Editor Lifecycle
     @Published var deckConfig: DeckConfigPayload
+    @Published var hasUnsavedEditorChanges: Bool = false
+    @Published var editorSyncRevision: Int = 0
+    var commitPendingEditorChanges: (() -> Void)?
+
+    private var isPopoverVisible: Bool = false
 
     private let authStore = AuthStore()
     private let configStore = DeckConfigStore()
+    private let audioService = SystemAudioService()
     private var server: WebSocketServer?
     private var telemetryService: SystemTelemetryService?
     private var spotifyService: SpotifyService?
@@ -36,26 +46,45 @@ final class AgentCoordinator: ObservableObject {
     init() {
         self.deckConfig = configStore.load()
         self.localIPAddress = Self.detectLocalIPv4() ?? "127.0.0.1"
+        self.serverFingerprint = ServerCryptoHandshake.fingerprintHex(
+            ofIdentityKey: authStore.getServerIdentityPrivateKey()
+        )
+        self.launchAtLoginEnabled = (SMAppService.mainApp.status == .enabled)
     }
 
     func start() {
         Task {
-            pairingPIN = await authStore.getPIN()
-            pairedDevicesCount = await authStore.getPairedDevices().count
+            await refreshAuthSnapshot(refreshExpiredPIN: true)
         }
 
-        let spotify = SpotifyService { [weak self] newState in
+        let telemetry = SystemTelemetryService(audioService: audioService) { [weak self] newMetrics in
             Task { @MainActor in
                 guard let self else { return }
-                self.mediaState = newState
-                self.server?.broadcast(type: .mediaState, payload: newState)
+                self.metrics = newMetrics
+                self.server?.broadcast(type: .systemMetrics, payload: newMetrics)
             }
         }
+        self.telemetryService = telemetry
+        telemetry.start(intervalSeconds: 2.0)
+
+        let spotify = SpotifyService(
+            audioService: audioService,
+            onStateUpdate: { [weak self] outboundState in
+                guard let self else { return }
+                self.mediaState = self.spotifyService?.fullStateSnapshot() ?? outboundState
+                self.server?.broadcast(type: .mediaState, payload: outboundState)
+            },
+            onAudioMetricsChanged: { [weak self] in
+                self?.telemetryService?.refreshAudioNow()
+            }
+        )
         self.spotifyService = spotify
         self.actionExecutor = ActionExecutor(spotifyService: spotify)
+        spotify.start()
 
         let wsServer = WebSocketServer(
             preferredPort: 8765,
+            identityKey: authStore.getServerIdentityPrivateKey(),
             onListenerStateChange: { [weak self] running, port, error in
                 Task { @MainActor in
                     guard let self else { return }
@@ -67,7 +96,9 @@ final class AgentCoordinator: ObservableObject {
             },
             onClientsChanged: { [weak self] clients in
                 Task { @MainActor in
-                    self?.connectedClients = clients
+                    guard let self else { return }
+                    self.connectedClients = clients
+                    self.updateServicesActivityState()
                 }
             },
             onInboundEvent: { [weak self] event in
@@ -79,21 +110,15 @@ final class AgentCoordinator: ObservableObject {
         self.server = wsServer
         wsServer.start()
 
-        let telemetry = SystemTelemetryService { [weak self] newMetrics in
-            Task { @MainActor in
-                guard let self else { return }
-                self.metrics = newMetrics
-                self.server?.broadcast(type: .systemMetrics, payload: newMetrics)
-            }
-        }
-        self.telemetryService = telemetry
-        telemetry.start(intervalSeconds: 2.0)
-
-        spotify.start(intervalSeconds: 1.5)
-
         let notifMonitor = NotificationMonitorService(
             onNewNotification: { [weak self] payload in
                 self?.server?.broadcast(type: .macNotification, payload: payload)
+            },
+            onNotificationDismissed: { [weak self] notifId in
+                self?.server?.broadcast(
+                    type: .notificationDismissed,
+                    payload: DismissNotificationPayload(notificationId: notifId)
+                )
             },
             onPermissionChanged: { [weak self] trusted in
                 self?.hasAccessibilityPermission = trusted
@@ -102,6 +127,8 @@ final class AgentCoordinator: ObservableObject {
         self.notificationService = notifMonitor
         self.hasAccessibilityPermission = notifMonitor.isTrusted
         notifMonitor.start()
+
+        updateServicesActivityState()
     }
 
     func stop() {
@@ -111,20 +138,67 @@ final class AgentCoordinator: ObservableObject {
         server?.stop()
     }
 
+    func setPopoverVisible(_ visible: Bool) {
+        isPopoverVisible = visible
+        updateServicesActivityState()
+        if visible {
+            Task {
+                await refreshAuthSnapshot(refreshExpiredPIN: true)
+            }
+        }
+    }
+
+    private func updateServicesActivityState() {
+        let shouldBeActive = isPopoverVisible || !connectedClients.isEmpty
+        telemetryService?.setActive(shouldBeActive)
+        spotifyService?.setActive(shouldBeActive)
+    }
+
+    private func refreshAuthSnapshot(refreshExpiredPIN: Bool) async {
+        pairingPIN = await authStore.getPIN(refreshIfExpired: refreshExpiredPIN)
+        pinExpiresAt = await authStore.getPINExpiresAt()
+        pairedDevices = await authStore.getPairedDevices()
+    }
+
     // MARK: - Actions from UI
 
     func regeneratePIN() {
         Task {
             pairingPIN = await authStore.regeneratePIN()
+            pinExpiresAt = await authStore.getPINExpiresAt()
+        }
+    }
+
+    func revokePairedDevice(id: String) {
+        Task {
+            await authStore.revokeDevice(id: id)
+            await refreshAuthSnapshot(refreshExpiredPIN: false)
+            server?.disconnectAllAuthenticated()
+            lastActionStatus = "Dispositivo desvinculado"
         }
     }
 
     func revokeAllPairedDevices() {
         Task {
             await authStore.revokeAllDevices()
-            pairedDevicesCount = 0
-            pairingPIN = await authStore.regeneratePIN()
+            _ = await authStore.regeneratePIN()
+            await refreshAuthSnapshot(refreshExpiredPIN: false)
             server?.disconnectAllAuthenticated()
+            lastActionStatus = "Todos los tokens vinculados fueron revocados"
+        }
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+            launchAtLoginEnabled = (SMAppService.mainApp.status == .enabled)
+        } catch {
+            launchAtLoginEnabled = (SMAppService.mainApp.status == .enabled)
+            lastActionStatus = "Inicio automático requiere ejecutar PixelDeckAgent.app"
         }
     }
 
@@ -133,11 +207,18 @@ final class AgentCoordinator: ObservableObject {
     }
 
     func saveAndSyncDeckConfig(_ newConfig: DeckConfigPayload) {
-        let hydrated = configStore.hydrateIcons(newConfig)
+        // Single-pass icon hydration + disk persistence
+        let hydrated = configStore.save(newConfig)
         deckConfig = hydrated
-        configStore.save(hydrated)
+        hasUnsavedEditorChanges = false
+        editorSyncRevision &+= 1
         server?.broadcast(type: .deckConfig, payload: hydrated)
         lastActionStatus = "Configuración guardada y sincronizada"
+    }
+
+    func discardEditorChanges() {
+        hasUnsavedEditorChanges = false
+        editorSyncRevision &+= 1
     }
 
     func testExecuteButton(_ button: DeckButton) {
@@ -157,8 +238,7 @@ final class AgentCoordinator: ObservableObject {
             switch outcome {
             case .success(let token, let deviceName):
                 server?.markAuthenticated(clientId: clientId, deviceName: deviceName)
-                pairingPIN = await authStore.getPIN()
-                pairedDevicesCount = await authStore.getPairedDevices().count
+                await refreshAuthSnapshot(refreshExpiredPIN: false)
 
                 let result = AuthResultPayload(
                     success: true,
@@ -168,17 +248,25 @@ final class AgentCoordinator: ObservableObject {
                 )
                 server?.send(to: clientId, type: .authResult, payload: result)
 
-                // Immediately push current Deck config, metrics, media state, and active notifications
+                // Activate telemetry/media immediately before pushing initial snapshots
+                telemetryService?.setActive(true)
+                spotifyService?.setActive(true)
+
+                let freshMetrics = telemetryService?.sampleNow() ?? metrics
+                metrics = freshMetrics
+                let fullMedia = spotifyService?.fullStateSnapshot() ?? mediaState
+
                 server?.send(to: clientId, type: .deckConfig, payload: deckConfig)
-                server?.send(to: clientId, type: .systemMetrics, payload: metrics)
-                server?.send(to: clientId, type: .mediaState, payload: mediaState)
+                server?.send(to: clientId, type: .systemMetrics, payload: freshMetrics)
+                server?.send(to: clientId, type: .mediaState, payload: fullMedia)
                 if let notifications = notificationService?.currentActiveNotifications() {
                     for notif in notifications {
                         server?.send(to: clientId, type: .macNotification, payload: notif)
                     }
                 }
 
-            case .failure(let reason):
+            case .failure(let reason, let shouldDisconnect):
+                await refreshAuthSnapshot(refreshExpiredPIN: false)
                 let result = AuthResultPayload(
                     success: false,
                     token: nil,
@@ -186,6 +274,9 @@ final class AgentCoordinator: ObservableObject {
                     reason: reason
                 )
                 server?.send(to: clientId, type: .authResult, payload: result)
+                if shouldDisconnect {
+                    server?.disconnectClient(clientId: clientId, afterDelay: 0.25)
+                }
             }
 
         case .executeAction(let clientId, let payload):
@@ -208,7 +299,7 @@ final class AgentCoordinator: ObservableObject {
             notificationService?.dismissNotification(id: payload.notificationId)
 
         case .clientDisconnected:
-            break
+            updateServicesActivityState()
         }
     }
 
@@ -223,28 +314,30 @@ final class AgentCoordinator: ObservableObject {
         var ptr: UnsafeMutablePointer<ifaddrs>? = firstAddr
         while let current = ptr {
             let interface = current.pointee
-            let addrFamily = interface.ifa_addr.pointee.sa_family
-            if addrFamily == UInt8(AF_INET) {
-                let name = String(cString: interface.ifa_name)
-                if name == "en0" || name == "en1" || name.hasPrefix("en") {
-                    var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-                    let result = getnameinfo(
-                        interface.ifa_addr,
-                        socklen_t(interface.ifa_addr.pointee.sa_len),
-                        &hostname,
-                        socklen_t(hostname.count),
-                        nil,
-                        0,
-                        NI_NUMERICHOST
-                    )
-                    if result == 0 {
-                        let ip = hostname.withUnsafeBufferPointer { buf in
-                            String(cString: buf.baseAddress!)
+            if let ifaAddr = interface.ifa_addr {
+                let addrFamily = ifaAddr.pointee.sa_family
+                if addrFamily == UInt8(AF_INET) {
+                    let name = String(cString: interface.ifa_name)
+                    if name == "en0" || name == "en1" || name.hasPrefix("en") {
+                        var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                        let result = getnameinfo(
+                            ifaAddr,
+                            socklen_t(ifaAddr.pointee.sa_len),
+                            &hostname,
+                            socklen_t(hostname.count),
+                            nil,
+                            0,
+                            NI_NUMERICHOST
+                        )
+                        if result == 0 {
+                            let ip = hostname.withUnsafeBufferPointer { buf in
+                                String(cString: buf.baseAddress!)
+                            }
+                            if name == "en0" {
+                                return ip
+                            }
+                            address = ip
                         }
-                        if name == "en0" {
-                            return ip
-                        }
-                        address = ip
                     }
                 }
             }

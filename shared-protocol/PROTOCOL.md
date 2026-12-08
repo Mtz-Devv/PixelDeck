@@ -1,16 +1,19 @@
-# PixelDeck WebSocket Protocol Specification (v1)
+# PixelDeck WebSocket Protocol Specification (v1.1)
 
-PixelDeck uses a bidirectional JSON-over-WebSocket protocol over local Wi-Fi (optimized for Wi-Fi 6 / 5 GHz LANs).
+PixelDeck uses a bidirectional JSON-over-WebSocket protocol over local Wi-Fi (optimized for Wi-Fi 6 / 5 GHz LANs) protected by **ephemeral ECDH P-256 key agreement, TOFU ECDSA server identity pinning, and AES-256-GCM envelope encryption**.
 
 ---
 
 ## 1. Service Discovery (Bonjour / mDNS)
 
 - **Service Type:** `_pixeldeck._tcp.`
-- **Transport:** RFC 6455 WebSocket over TCP (`ws://<host>:<port>`)
-- **Default Port:** `8765` (falls back to an ephemeral port if occupied; clients MUST always use the port resolved via mDNS).
+- **Transport:** RFC 6455 WebSocket over TCP (`ws://<host>:<port>`) with mandatory application-layer **ECDH P-256 + AES-256-GCM** encryption
+- **Default Port:** `8765` (falls back to an ephemeral port if occupied; clients MUST always use the port resolved via mDNS)
+- **Peer-to-Peer (AWDL):** Disabled (`includePeerToPeer = false`) so the service is only reachable within the trusted local network
+- **Max Inbound Frame Size:** `64 KB` (`65536` bytes)
+- **Max Concurrent Connections:** `8`
 - **TXT Record Keys:**
-  - `version`: `"1"`
+  - `version`: `"1.1"`
   - `host`: macOS localized computer name (e.g. `"MacBook Pro"`)
 
 ---
@@ -35,49 +38,95 @@ Every WebSocket **text** frame MUST be a UTF-8 encoded JSON object with the foll
 
 ---
 
-## 3. Connection Lifecycle, Pairing & Heartbeat
+## 3. Cryptographic Handshake, Pairing & Heartbeat
 
-1. **Discovery & Connect:** Android discovers `_pixeldeck._tcp` via `NsdManager`, resolves IPv4/port, and opens a WebSocket connection.
-2. **Authentication:**
-   - **Silent Reconnect:** If Android holds a previously issued `token`, it immediately sends `AUTH_REQUEST` with `token`.
-   - **Initial Pairing:** Otherwise, Android prompts the user for the 4-digit PIN displayed in the macOS menu bar popover and sends `AUTH_REQUEST` with `pin`.
-   - macOS validates the PIN or token and responds with `AUTH_RESULT`.
-   - On `success: true`, macOS persists the issued token (in `~/Library/Application Support/PixelDeck/auth.json`) and immediately pushes initial snapshots: `DECK_CONFIG`, `SYSTEM_METRICS`, and `MEDIA_STATE`.
-   - Any non-`AUTH_REQUEST` / non-`PING` message received before authentication is rejected and ignored.
-3. **Heartbeat (`PING` / `PONG`):**
-   - Android sends `PING` every **5 seconds**.
-   - macOS immediately responds with `PONG`.
-   - If Android receives no `PONG` for **15 seconds**, it closes the socket and reconnects with exponential backoff (`1s -> 2s -> 4s -> 8s -> 10s max`).
-   - macOS closes idle connections after **20 seconds** without inbound traffic.
+### 3.1 Ephemeral ECDH + TOFU Identity Handshake
+1. **Server Hello (`Mac -> Pixel`):** Immediately upon WebSocket open, macOS generates a fresh ephemeral `P-256` keypair and a 16-byte `serverNonce`, signs `ephemeralPublicKeyDER || serverNonce` with its persistent Keychain `P-256` identity key (`SHA256withECDSA`), and sends `SERVER_HELLO`.
+2. **Client Verification & Hello (`Pixel -> Mac`):**
+   - Android verifies the ECDSA signature against `identityPublicKey`.
+   - If Android already holds a pinned `serverFingerprint` (`SHA-256(identityPublicKeyDER)`), it verifies the fingerprint matches (blocking active MITM attacks).
+   - Android generates its own ephemeral `P-256` keypair and 16-byte `clientNonce`, sends `CLIENT_HELLO`, and both peers derive a 256-bit session key via:
+     `HKDF-SHA256(ikm = ECDH(P-256), salt = serverNonce || clientNonce, info = "PixelDeck-v2-AES256GCM", L = 32)`
+3. **Encrypted Transport (`ENCRYPTED`):**
+   - After `CLIENT_HELLO`, all frames in both directions are wrapped inside `type: "ENCRYPTED"` using **AES-256-GCM** (random 96-bit `iv`, `ct = ciphertext || 128-bit GCM tag`).
+
+### 3.2 Authentication & Brute-Force Protection
+- **Silent Reconnect:** If Android holds a persistent `token` (encrypted at rest via Android Keystore), it sends `AUTH_REQUEST` with `token`.
+- **Initial Pairing:** Otherwise, Android prompts for the **6-digit PIN** displayed in the macOS menu bar popover and sends `AUTH_REQUEST` with `pin`.
+  - PINs expire after **5 minutes** (automatically refreshed when opening the macOS popover if expired, or manually on demand).
+  - PINs and tokens are verified in **constant time**.
+  - After **5 failed PIN attempts**, pairing locks out for **60 seconds**, the current PIN is immediately rotated, and the offending connection is closed.
+- On `AUTH_RESULT(success: true)`:
+  - Android pins the server's `identityPublicKey` SHA-256 fingerprint (TOFU) and stores the token in Android Keystore-backed encrypted preferences.
+  - macOS stores paired device tokens in **macOS Keychain** and immediately pushes initial snapshots: `DECK_CONFIG`, `SYSTEM_METRICS`, `MEDIA_STATE`, and active `MAC_NOTIFICATION` items.
+- Unauthenticated sessions are automatically pruned after **90 seconds** regardless of `PING` traffic.
+
+### 3.3 Heartbeat (`PING` / `PONG`)
+- Android sends `PING` every **5 seconds**.
+- macOS immediately responds with `PONG`.
+- If Android receives no traffic for **15 seconds**, it closes the socket and reconnects with exponential backoff (`1s -> 2s -> 4s -> 8s -> 10s max`).
+- macOS closes idle authenticated connections after **20 seconds** without inbound traffic.
 
 ---
 
-## 4. Pixel -> Mac Messages
+## 4. Handshake & Wrapper Payloads
 
-### 4.1 `AUTH_REQUEST`
-Authenticate using either a 4-digit pairing PIN or a persistent token.
+### 4.1 `SERVER_HELLO` (`Mac -> Pixel`, cleartext handshake)
+```json
+{
+  "type": "SERVER_HELLO",
+  "timestamp": 1733640000000,
+  "payload": {
+    "ephemeralPublicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE...",
+    "identityPublicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE...",
+    "serverNonce": "r4d9s8a1...",
+    "signature": "MEUCIQ..."
+  }
+}
+```
 
+### 4.2 `CLIENT_HELLO` (`Pixel -> Mac`, cleartext handshake)
+```json
+{
+  "type": "CLIENT_HELLO",
+  "timestamp": 1733640000020,
+  "payload": {
+    "ephemeralPublicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE...",
+    "clientNonce": "9f8e7d6c..."
+  }
+}
+```
+
+### 4.3 `ENCRYPTED` (Bidirectional AES-256-GCM envelope)
+```json
+{
+  "type": "ENCRYPTED",
+  "timestamp": 1733640000050,
+  "payload": {
+    "iv": "base64-12-bytes",
+    "ct": "base64-ciphertext-plus-16-byte-gcm-tag"
+  }
+}
+```
+
+---
+
+## 5. Pixel -> Mac Inner Messages
+
+### 5.1 `AUTH_REQUEST`
 ```json
 {
   "type": "AUTH_REQUEST",
   "timestamp": 1733640000000,
   "payload": {
-    "pin": "4829",
+    "pin": "482915",
     "token": null,
     "deviceName": "Pixel 9 Pro"
   }
 }
 ```
 
-| Field | Type | Required | Description |
-| :--- | :--- | :--- | :--- |
-| `pin` | `string?` | One of `pin` / `token` | 4-digit pairing PIN shown in macOS popover. |
-| `token` | `string?` | One of `pin` / `token` | Persistent token from a previous `AUTH_RESULT`. |
-| `deviceName` | `string` | Yes | Friendly client device name shown in macOS popover. |
-
-### 4.2 `EXECUTE_ACTION`
-Trigger a configured Stream Deck button by its unique ID.
-
+### 5.2 `EXECUTE_ACTION`
 ```json
 {
   "type": "EXECUTE_ACTION",
@@ -88,30 +137,10 @@ Trigger a configured Stream Deck button by its unique ID.
 }
 ```
 
-### 4.3 `MEDIA_COMMAND`
-Send a media or audio control command directly to macOS / Spotify.
+### 5.3 `MEDIA_COMMAND`
+Supported `command` values: `PLAY_PAUSE`, `NEXT`, `PREVIOUS`, `VOL_UP`, `VOL_DOWN`, `MUTE_MIC`.
 
-```json
-{
-  "type": "MEDIA_COMMAND",
-  "timestamp": 1733640002000,
-  "payload": {
-    "command": "PLAY_PAUSE"
-  }
-}
-```
-
-Supported `command` values:
-- `PLAY_PAUSE` — Toggle Spotify playback
-- `NEXT` — Next Spotify track
-- `PREVIOUS` — Previous Spotify track
-- `VOL_UP` — Increase macOS system output volume (+6%)
-- `VOL_DOWN` — Decrease macOS system output volume (-6%)
-- `MUTE_MIC` — Toggle macOS default input microphone mute (`0%` / restore previous input volume)
-
-### 4.4 `DISMISS_NOTIFICATION`
-Dismiss a macOS notification mirrored to the Android StandBy feed.
-
+### 5.4 `DISMISS_NOTIFICATION`
 ```json
 {
   "type": "DISMISS_NOTIFICATION",
@@ -122,98 +151,24 @@ Dismiss a macOS notification mirrored to the Android StandBy feed.
 }
 ```
 
-### 4.5 `PING`
+### 5.5 `PING`
 Keep-alive heartbeat sent every 5 seconds.
-
-```json
-{
-  "type": "PING",
-  "timestamp": 1733640005000,
-  "payload": {}
-}
-```
 
 ---
 
-## 5. Mac -> Pixel Messages
+## 6. Mac -> Pixel Inner Messages
 
-### 5.1 `AUTH_RESULT`
-Response to `AUTH_REQUEST`.
+### 6.1 `AUTH_RESULT`
+`{ "success": true, "token": "pd_...", "serverName": "MacBook Pro", "reason": null }`
 
-```json
-{
-  "type": "AUTH_RESULT",
-  "timestamp": 1733640000100,
-  "payload": {
-    "success": true,
-    "token": "pd_9f2a8c1e7b4d6031a8f5e2c9d0b14763",
-    "serverName": "MacBook Pro",
-    "reason": null
-  }
-}
-```
+### 6.2 `PONG`
+Empty payload `{}`.
 
-### 5.2 `PONG`
-Response to `PING`.
+### 6.3 `DECK_CONFIG`
+Complete configuration of Stream Deck pages and buttons (`5x3` grid, `slotIndex` `0..14`).
 
-```json
-{
-  "type": "PONG",
-  "timestamp": 1733640005010,
-  "payload": {}
-}
-```
-
-### 5.3 `DECK_CONFIG`
-Complete configuration of Stream Deck pages and buttons (`5x3` grid, `slotIndex` `0..14`). Sent immediately after authentication and whenever saved in the macOS Deck Editor.
-
-```json
-{
-  "type": "DECK_CONFIG",
-  "timestamp": 1733640000200,
-  "payload": {
-    "pages": [
-      {
-        "id": "page-main",
-        "name": "Principal",
-        "buttons": [
-          {
-            "id": "btn-kitty-dev",
-            "slotIndex": 0,
-            "label": "Dev Server",
-            "accentColor": "#0A84FF",
-            "iconType": "SF_SYMBOL",
-            "iconName": "terminal.fill",
-            "iconBase64": null,
-            "action": {
-              "type": "RUN_SCRIPT",
-              "appPath": null,
-              "workingDirectory": "~/Documents",
-              "command": "git status && ls -la",
-              "mediaCommand": null
-            }
-          }
-        ]
-      }
-    ]
-  }
-}
-```
-
-**Button Schema:**
-- `slotIndex`: `0..14` (`row = slotIndex / 5`, `col = slotIndex % 5`).
-- `accentColor`: Hex color string `#RRGGBB`.
-- `iconType`: `"SF_SYMBOL"` or `"APP_ICON"`.
-- `iconName`: SF Symbol name when `iconType == "SF_SYMBOL"`.
-- `iconBase64`: Optional Base64-encoded PNG (always populated for `APP_ICON`, and also rendered as a fallback PNG for `SF_SYMBOL` so Android renders native macOS SF Symbols accurately).
-- `action.type`:
-  - `"LAUNCH_APP"`: uses `appPath` (path to `.app` bundle).
-  - `"RUN_SCRIPT"`: opens Kitty terminal at `workingDirectory` and executes `command`.
-  - `"MEDIA_COMMAND"`: uses `mediaCommand` (`PLAY_PAUSE`, `NEXT`, `PREVIOUS`, `VOL_UP`, `VOL_DOWN`, `MUTE_MIC`).
-
-### 5.4 `SYSTEM_METRICS`
-Pushed every **2 seconds** to authenticated clients.
-
+### 6.4 `SYSTEM_METRICS`
+Pushed every **2 seconds** while at least one authenticated client is connected:
 ```json
 {
   "type": "SYSTEM_METRICS",
@@ -222,14 +177,15 @@ Pushed every **2 seconds** to authenticated clients.
     "cpuPercent": 24.6,
     "ramUsedGb": 11.42,
     "ramTotalGb": 32.0,
-    "tempCelsius": 46.5
+    "tempCelsius": 46.5,
+    "outputVolume": 54,
+    "isMicMuted": false
   }
 }
 ```
 
-### 5.5 `MEDIA_STATE`
-Spotify playback state, pushed on track/state change and periodically during playback.
-
+### 6.5 `MEDIA_STATE`
+Media playback state (Spotify or Apple Music). To minimize Wi-Fi bandwidth and GC churn, `artworkBase64` is only populated when the track artwork changes (`artworkId` differs) or on initial client snapshot; subsequent progress updates omit `artworkBase64` (`null`) while keeping the same `artworkId`:
 ```json
 {
   "type": "MEDIA_STATE",
@@ -241,40 +197,15 @@ Spotify playback state, pushed on track/state change and periodically during pla
     "album": "Hurry Up, We're Dreaming",
     "durationMs": 243000,
     "progressMs": 92400,
+    "artworkId": "art_6c91f20b",
     "artworkBase64": "/9j/4AAQSkZJRgABAQ..."
   }
 }
 ```
 
-### 5.6 `MAC_NOTIFICATION`
-Pushed whenever a new macOS notification banner is detected via `AXUIElement` on `NotificationCenter`.
+### 6.6 `MAC_NOTIFICATION` & `NOTIFICATION_DISMISSED`
+- `MAC_NOTIFICATION`: pushed when a new macOS notification banner is detected.
+- `NOTIFICATION_DISMISSED`: `{ "notificationId": "notif-8f3c2a1b" }` broadcast to all connected clients when a notification is dismissed so multiple screens stay synchronized.
 
-```json
-{
-  "type": "MAC_NOTIFICATION",
-  "timestamp": 1733640004000,
-  "payload": {
-    "id": "notif-8f3c2a1b",
-    "appName": "Messages",
-    "bundleId": "com.apple.MobileSMS",
-    "title": "Alex",
-    "body": "¿Revisamos el PR en 5 minutos?",
-    "appIconBase64": "iVBORw0KGgoAAA..."
-  }
-}
-```
-
-### 5.7 `ACTION_ACK`
-Sent immediately after processing `EXECUTE_ACTION`, triggering a visual confirmation flash on the Android Deck tile.
-
-```json
-{
-  "type": "ACTION_ACK",
-  "timestamp": 1733640001120,
-  "payload": {
-    "buttonId": "550e8400-e29b-41d4-a716-446655440000",
-    "success": true,
-    "message": "Launched Safari"
-  }
-}
-```
+### 6.7 `ACTION_ACK`
+`{ "buttonId": "...", "success": true, "message": "Abierto Safari" }`

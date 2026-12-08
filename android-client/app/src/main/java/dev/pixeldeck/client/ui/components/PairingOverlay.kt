@@ -10,18 +10,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Backspace
+import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.KeyOff
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -40,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -47,6 +47,8 @@ import androidx.compose.ui.unit.sp
 import dev.pixeldeck.client.network.ConnectionUiState
 import dev.pixeldeck.client.network.DiscoveredMac
 import dev.pixeldeck.client.ui.theme.OledColors
+
+private const val PIN_LENGTH = 6
 
 @Composable
 fun PairingOverlay(
@@ -64,6 +66,12 @@ fun PairingOverlay(
     var manualHost by remember { mutableStateOf(lastHost ?: "") }
     var manualPort by remember { mutableStateOf(lastPort.toString()) }
 
+    val fingerprint = when (connectionState) {
+        is ConnectionUiState.Connected -> connectionState.serverFingerprint
+        is ConnectionUiState.PairingRequired -> connectionState.serverFingerprint
+        else -> null
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -73,7 +81,7 @@ fun PairingOverlay(
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth(0.88f)
+                .fillMaxWidth(0.90f)
                 .clip(RoundedCornerShape(28.dp))
                 .background(OledColors.GlassSurface)
                 .border(1.dp, OledColors.GlassBorder, RoundedCornerShape(28.dp))
@@ -84,7 +92,7 @@ fun PairingOverlay(
             // Left: Discovered Macs & Connection Info
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -92,9 +100,9 @@ fun PairingOverlay(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Conexión con Mac",
+                        text = "Conexión Cifrada con Mac",
                         color = OledColors.TextPrimary,
-                        fontSize = 20.sp,
+                        fontSize = 19.sp,
                         fontWeight = FontWeight.Bold
                     )
                     IconButton(onClick = onDismiss) {
@@ -103,9 +111,9 @@ fun PairingOverlay(
                 }
 
                 val statusText = when (connectionState) {
-                    is ConnectionUiState.Connected -> "Conectado a ${connectionState.serverName} (${connectionState.host}:${connectionState.port})"
-                    is ConnectionUiState.Connecting -> "Conectando a ${connectionState.host}:${connectionState.port}..."
-                    is ConnectionUiState.PairingRequired -> "Ingresa el PIN de 4 dígitos de tu Mac"
+                    is ConnectionUiState.Connected -> "Cifrado activo con ${connectionState.serverName} (${connectionState.host}:${connectionState.port})"
+                    is ConnectionUiState.Connecting -> "Negociando canal ECDH con ${connectionState.host}:${connectionState.port}..."
+                    is ConnectionUiState.PairingRequired -> "Ingresa el PIN de 6 dígitos de la barra de menú en tu Mac"
                     is ConnectionUiState.Searching -> "Buscando _pixeldeck._tcp por Bonjour..."
                     is ConnectionUiState.Disconnected -> "Desconectado: ${connectionState.reason ?: "reintentando..."}"
                 }
@@ -116,6 +124,26 @@ fun PairingOverlay(
                     fontSize = 13.sp
                 )
 
+                if (!fingerprint.isNullOrBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = OledColors.IosCyan,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Huella ECDSA: $fingerprint",
+                            color = OledColors.IosCyan,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+
                 if (connectionState is ConnectionUiState.PairingRequired && !connectionState.errorMessage.isNullOrBlank()) {
                     Text(
                         text = connectionState.errorMessage,
@@ -125,7 +153,6 @@ fun PairingOverlay(
                     )
                 }
 
-                // Bonjour discovered devices
                 if (discoveredMacs.isNotEmpty()) {
                     Text(
                         text = "MACS DETECTADAS (BONJOUR)",
@@ -133,7 +160,7 @@ fun PairingOverlay(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold
                     )
-                    discoveredMacs.take(3).forEach { mac ->
+                    discoveredMacs.take(2).forEach { mac ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -143,7 +170,7 @@ fun PairingOverlay(
                                 .clickable {
                                     onSelectMac(mac.hostAddress, mac.port)
                                 }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
@@ -157,7 +184,6 @@ fun PairingOverlay(
                     }
                 }
 
-                // Manual IP fallback
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -203,7 +229,9 @@ fun PairingOverlay(
                     }
                 }
 
-                if (connectionState is ConnectionUiState.Connected) {
+                if (connectionState is ConnectionUiState.Connected ||
+                    (connectionState is ConnectionUiState.PairingRequired && !connectionState.errorMessage.isNullOrBlank())
+                ) {
                     Button(
                         onClick = onForgetToken,
                         colors = ButtonDefaults.buttonColors(containerColor = OledColors.IosRed.copy(alpha = 0.2f)),
@@ -211,51 +239,50 @@ fun PairingOverlay(
                     ) {
                         Icon(Icons.Rounded.KeyOff, contentDescription = null, tint = OledColors.IosRed, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Desvincular y reingresar PIN", color = OledColors.IosRed, fontSize = 12.sp)
+                        Text("Desvincular identidad y reingresar PIN", color = OledColors.IosRed, fontSize = 12.sp)
                     }
                 }
             }
 
-            // Right: 4-Digit PIN Keypad
+            // Right: 6-Digit PIN Keypad
             Column(
                 modifier = Modifier.weight(0.95f),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "PIN DE EMPAREJAMIENTO",
+                    text = "PIN DE EMPAREJAMIENTO (6 DÍGITOS)",
                     color = OledColors.TextSecondary,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold
                 )
 
-                // 4 PIN Boxes
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    for (i in 0 until 4) {
+                // 6 PIN Boxes
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    for (i in 0 until PIN_LENGTH) {
                         val char = pinDigits.getOrNull(i)?.toString() ?: ""
                         Box(
                             modifier = Modifier
-                                .size(width = 48.dp, height = 54.dp)
-                                .clip(RoundedCornerShape(14.dp))
+                                .size(width = 38.dp, height = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(OledColors.PureBlack)
                                 .border(
                                     width = 1.5.dp,
                                     color = if (char.isNotEmpty()) OledColors.IosBlue else OledColors.GlassBorder,
-                                    shape = RoundedCornerShape(14.dp)
+                                    shape = RoundedCornerShape(12.dp)
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = char,
                                 color = Color.White,
-                                fontSize = 24.sp,
+                                fontSize = 21.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                     }
                 }
 
-                // Compact Numeric Keypad
                 val rows = listOf(
                     listOf("1", "2", "3"),
                     listOf("4", "5", "6"),
@@ -275,7 +302,7 @@ fun PairingOverlay(
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(
                                             when {
-                                                isOk && pinDigits.length == 4 -> OledColors.IosGreen
+                                                isOk && pinDigits.length == PIN_LENGTH -> OledColors.IosGreen
                                                 isOk -> OledColors.GlassElevated.copy(alpha = 0.5f)
                                                 else -> OledColors.GlassElevated
                                             }
@@ -284,13 +311,13 @@ fun PairingOverlay(
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             when {
                                                 isDel -> if (pinDigits.isNotEmpty()) pinDigits = pinDigits.dropLast(1)
-                                                isOk -> if (pinDigits.length == 4) {
+                                                isOk -> if (pinDigits.length == PIN_LENGTH) {
                                                     onSubmitPin(pinDigits)
                                                     pinDigits = ""
                                                 }
-                                                else -> if (pinDigits.length < 4) {
+                                                else -> if (pinDigits.length < PIN_LENGTH) {
                                                     pinDigits += key
-                                                    if (pinDigits.length == 4) {
+                                                    if (pinDigits.length == PIN_LENGTH) {
                                                         onSubmitPin(pinDigits)
                                                         pinDigits = ""
                                                     }
@@ -300,7 +327,7 @@ fun PairingOverlay(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     when {
-                                        isDel -> Icon(Icons.Rounded.Backspace, contentDescription = "Borrar", tint = OledColors.TextSecondary, modifier = Modifier.size(18.dp))
+                                        isDel -> Icon(Icons.AutoMirrored.Rounded.Backspace, contentDescription = "Borrar", tint = OledColors.TextSecondary, modifier = Modifier.size(18.dp))
                                         isOk -> Icon(Icons.Rounded.Check, contentDescription = "Enviar", tint = Color.White, modifier = Modifier.size(20.dp))
                                         else -> Text(key, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                                     }

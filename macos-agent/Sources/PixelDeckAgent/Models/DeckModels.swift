@@ -20,7 +20,7 @@ enum DeckActionType: String, Codable, CaseIterable, Sendable {
     var displayName: String {
         switch self {
         case .launchApp: return "Abrir aplicación (.app)"
-        case .runScript: return "Ejecutar script en Kitty"
+        case .runScript: return "Ejecutar script en Terminal/Kitty"
         case .mediaCommand: return "Comando multimedia"
         }
     }
@@ -54,6 +54,7 @@ struct DeckButton: Codable, Sendable, Equatable, Identifiable {
     var iconType: DeckIconType
     var iconName: String?
     var iconBase64: String?
+    var iconSourcePath: String?
     var action: DeckAction
 
     init(
@@ -64,6 +65,7 @@ struct DeckButton: Codable, Sendable, Equatable, Identifiable {
         iconType: DeckIconType = .sfSymbol,
         iconName: String? = "star.fill",
         iconBase64: String? = nil,
+        iconSourcePath: String? = nil,
         action: DeckAction
     ) {
         self.id = id
@@ -73,6 +75,7 @@ struct DeckButton: Codable, Sendable, Equatable, Identifiable {
         self.iconType = iconType
         self.iconName = iconName
         self.iconBase64 = iconBase64
+        self.iconSourcePath = iconSourcePath
         self.action = action
     }
 }
@@ -109,7 +112,7 @@ struct DeckConfigPayload: Codable, Sendable, Equatable {
         let mainButtons: [DeckButton] = [
             DeckButton(
                 slotIndex: 0,
-                label: "Kitty",
+                label: "Terminal",
                 accentColor: "#0A84FF",
                 iconType: .sfSymbol,
                 iconName: "terminal.fill",

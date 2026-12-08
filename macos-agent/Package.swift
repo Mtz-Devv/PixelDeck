@@ -22,8 +22,16 @@ let package = Package(
                 .linkedFramework("Network"),
                 .linkedFramework("IOKit"),
                 .linkedFramework("ApplicationServices"),
-                .linkedFramework("Security")
+                .linkedFramework("Security"),
+                .linkedFramework("CoreAudio"),
+                .linkedFramework("ServiceManagement"),
+                .linkedFramework("CryptoKit")
             ]
+        ),
+        .testTarget(
+            name: "PixelDeckAgentTests",
+            dependencies: ["PixelDeckAgent"],
+            path: "Tests/PixelDeckAgentTests"
         )
     ]
 )

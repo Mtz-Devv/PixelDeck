@@ -7,11 +7,13 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -25,12 +27,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import dev.pixeldeck.client.data.TokenStore
-import dev.pixeldeck.client.data.WeatherRepository
-import dev.pixeldeck.client.data.WeatherUiState
 import dev.pixeldeck.client.network.ConnectionUiState
-import dev.pixeldeck.client.network.NsdDiscoveryManager
-import dev.pixeldeck.client.network.PixelDeckClient
 import dev.pixeldeck.client.ui.components.DeckTab
 import dev.pixeldeck.client.ui.components.PairingOverlay
 import dev.pixeldeck.client.ui.components.SidebarRail
@@ -40,29 +37,23 @@ import dev.pixeldeck.client.ui.screens.StreamDeckScreen
 import dev.pixeldeck.client.ui.theme.OledColors
 import dev.pixeldeck.client.ui.theme.PixelDeckTheme
 import dev.pixeldeck.client.ui.theme.rememberOledPixelShift
-import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
-    private lateinit var tokenStore: TokenStore
-    private lateinit var discoveryManager: NsdDiscoveryManager
-    private lateinit var deckClient: PixelDeckClient
-    private lateinit var weatherRepository: WeatherRepository
+    private val viewModel: PixelDeckViewModel by viewModels()
 
     private val locationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { /* WeatherRepository automatically uses location if granted, else IP fallback */ }
+    ) { granted ->
+        if (granted) {
+            viewModel.refreshWeatherNow()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Keep screen permanently on and enable true fullscreen immersive mode
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         applyImmersiveFullscreen()
-
-        tokenStore = TokenStore(applicationContext)
-        discoveryManager = NsdDiscoveryManager(applicationContext)
-        deckClient = PixelDeckClient(tokenStore)
-        weatherRepository = WeatherRepository(applicationContext)
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
             != PackageManager.PERMISSION_GRANTED
@@ -70,15 +61,10 @@ class MainActivity : ComponentActivity() {
             locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
         }
 
-        discoveryManager.startDiscovery()
-
         setContent {
             PixelDeckTheme {
                 PixelDeckRootScreen(
-                    tokenStore = tokenStore,
-                    discoveryManager = discoveryManager,
-                    deckClient = deckClient,
-                    weatherRepository = weatherRepository,
+                    viewModel = viewModel,
                     onNightModeBrightness = { isNight -> setScreenBrightness(isNight) }
                 )
             }
@@ -90,12 +76,6 @@ class MainActivity : ComponentActivity() {
         if (hasFocus) {
             applyImmersiveFullscreen()
         }
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        discoveryManager.stopDiscovery()
-        deckClient.shutdown()
     }
 
     private fun applyImmersiveFullscreen() {
@@ -114,70 +94,36 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun PixelDeckRootScreen(
-    tokenStore: TokenStore,
-    discoveryManager: NsdDiscoveryManager,
-    deckClient: PixelDeckClient,
-    weatherRepository: WeatherRepository,
+    viewModel: PixelDeckViewModel,
     onNightModeBrightness: (Boolean) -> Unit
 ) {
-    val discoveredMacs by discoveryManager.discoveredMacs.collectAsState()
-    val connectionState by deckClient.connectionState.collectAsState()
-    val deckConfig by deckClient.deckConfig.collectAsState()
-    val systemMetrics by deckClient.systemMetrics.collectAsState()
-    val mediaState by deckClient.mediaState.collectAsState()
-    val notifications by deckClient.notifications.collectAsState()
+    val discoveredMacs by viewModel.discoveryManager.discoveredMacs.collectAsState()
+    val connectionState by viewModel.deckClient.connectionState.collectAsState()
+    val deckConfig by viewModel.deckClient.deckConfig.collectAsState()
+    val systemMetrics by viewModel.deckClient.systemMetrics.collectAsState()
+    val mediaState by viewModel.deckClient.mediaState.collectAsState()
+    val notifications by viewModel.deckClient.notifications.collectAsState()
+    val selectedTab by viewModel.selectedTab.collectAsState()
+    val showConnectionOverlay by viewModel.showConnectionOverlay.collectAsState()
+    val weatherState by viewModel.weatherState.collectAsState()
 
-    var selectedTab by remember { mutableStateOf(DeckTab.STANDBY) }
-    var showConnectionOverlay by remember { mutableStateOf(false) }
     var dismissedPairingPrompt by remember { mutableStateOf(false) }
-    var weatherState by remember { mutableStateOf(WeatherUiState()) }
 
     LaunchedEffect(connectionState) {
         if (connectionState is ConnectionUiState.PairingRequired) {
             dismissedPairingPrompt = false
-        } else if (connectionState is ConnectionUiState.Connected) {
-            showConnectionOverlay = false
         }
     }
 
-    // Adjust screen brightness in Night Mode
     LaunchedEffect(selectedTab) {
         onNightModeBrightness(selectedTab == DeckTab.NIGHT_MODE)
     }
 
-    // Auto-connect to the first discovered Bonjour Mac (or saved host if available)
-    LaunchedEffect(discoveredMacs) {
-        val firstMac = discoveredMacs.firstOrNull()
-        if (firstMac != null && connectionState !is ConnectionUiState.Connected) {
-            deckClient.connect(firstMac.hostAddress, firstMac.port)
-        }
-    }
-
-    // Fallback: try last known Mac IP shortly after launch if mDNS hasn't resolved yet
-    LaunchedEffect(Unit) {
-        delay(2_500L)
-        if (connectionState is ConnectionUiState.Searching) {
-            val savedHost = tokenStore.lastHost
-            if (!savedHost.isNullOrBlank()) {
-                deckClient.connect(savedHost, tokenStore.lastPort)
-            }
-        }
-    }
-
-    // Periodically refresh local Open-Meteo weather every 15 minutes
-    LaunchedEffect(Unit) {
-        while (true) {
-            weatherState = weatherRepository.fetchCurrentWeather()
-            delay(15 * 60 * 1_000L)
-        }
-    }
-
-    // Automatically open pairing overlay if PIN authentication is required
     val mustShowPairing = connectionState is ConnectionUiState.PairingRequired && !dismissedPairingPrompt
+    val maxShift = if (selectedTab == DeckTab.NIGHT_MODE) 8.dp else 4.dp
 
-    // Subtle OLED pixel-shifting to prevent burn-in on static widgets & clock
     val (shiftX, shiftY) = rememberOledPixelShift(
-        maxShiftDp = if (selectedTab == DeckTab.NIGHT_MODE) 8.dp else 4.dp,
+        maxShiftDp = maxShift,
         intervalMs = 45_000L
     )
 
@@ -186,16 +132,18 @@ private fun PixelDeckRootScreen(
             .fillMaxSize()
             .background(OledColors.PureBlack)
     ) {
+        // Outer symmetric padding absorbs `shiftX`/`shiftY` so borders and shadows never clip outside the viewport
         Row(
             modifier = Modifier
                 .fillMaxSize()
+                .padding(horizontal = 4.dp, vertical = 4.dp)
                 .offset(x = shiftX, y = shiftY)
         ) {
             SidebarRail(
                 selectedTab = selectedTab,
                 connectionState = connectionState,
-                onSelectTab = { selectedTab = it },
-                onConnectionIndicatorClick = { showConnectionOverlay = true }
+                onSelectTab = { viewModel.selectTab(it, fromUser = true) },
+                onConnectionIndicatorClick = { viewModel.setConnectionOverlayVisible(true) }
             )
 
             Box(modifier = Modifier.weight(1f)) {
@@ -205,18 +153,18 @@ private fun PixelDeckRootScreen(
                         mediaState = mediaState,
                         notifications = notifications,
                         weatherState = weatherState,
-                        onMediaCommand = { deckClient.sendMediaCommand(it) },
-                        onDismissNotification = { deckClient.dismissNotification(it) }
+                        onMediaCommand = { viewModel.deckClient.sendMediaCommand(it) },
+                        onDismissNotification = { viewModel.deckClient.dismissNotification(it) }
                     )
 
                     DeckTab.STREAM_DECK -> StreamDeckScreen(
                         deckConfig = deckConfig,
-                        actionAcks = deckClient.actionAcks,
-                        onTriggerButton = { deckClient.executeDeckButton(it.id) }
+                        actionAcks = viewModel.deckClient.actionAcks,
+                        onTriggerButton = { viewModel.deckClient.executeDeckButton(it.id) }
                     )
 
                     DeckTab.NIGHT_MODE -> NightModeScreen(
-                        onExitNightMode = { selectedTab = DeckTab.STANDBY }
+                        onExitNightMode = { viewModel.selectTab(DeckTab.STANDBY, fromUser = true) }
                     )
                 }
             }
@@ -226,19 +174,19 @@ private fun PixelDeckRootScreen(
             PairingOverlay(
                 connectionState = connectionState,
                 discoveredMacs = discoveredMacs,
-                lastHost = tokenStore.lastHost,
-                lastPort = tokenStore.lastPort,
+                lastHost = viewModel.tokenStore.lastHost,
+                lastPort = viewModel.tokenStore.lastPort,
                 onSelectMac = { host, port ->
-                    deckClient.connect(host, port)
+                    viewModel.deckClient.connect(host, port)
                 },
                 onSubmitPin = { pin ->
-                    deckClient.submitPairingPin(pin)
+                    viewModel.deckClient.submitPairingPin(pin)
                 },
                 onForgetToken = {
-                    deckClient.forgetTokenAndReconnect()
+                    viewModel.deckClient.forgetTokenAndReconnect()
                 },
                 onDismiss = {
-                    showConnectionOverlay = false
+                    viewModel.setConnectionOverlayVisible(false)
                     dismissedPairingPrompt = true
                 }
             )

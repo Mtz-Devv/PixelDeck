@@ -1,11 +1,29 @@
 #!/usr/bin/env sh
-# PixelDeck Gradle Wrapper launcher (bootstraps gradle-wrapper.jar automatically if absent)
+# PixelDeck Gradle Wrapper launcher (bootstraps & SHA-256 verifies gradle-wrapper.jar, and auto-detects Homebrew JDK 17 / ANDROID_HOME)
 set -e
 
 APP_HOME="$(cd "$(dirname "$0")" && pwd)"
 WRAPPER_DIR="$APP_HOME/gradle/wrapper"
 WRAPPER_JAR="$WRAPPER_DIR/gradle-wrapper.jar"
 WRAPPER_JAR_URL="https://raw.githubusercontent.com/gradle/gradle/v8.11.1/gradle/wrapper/gradle-wrapper.jar"
+EXPECTED_WRAPPER_SHA256="2db75c40782f5e8ba1fc278a5574bab070adccb2d21ca5a6e5ed840888448046"
+
+verify_wrapper_sha256() {
+    if command -v shasum >/dev/null 2>&1; then
+        ACTUAL_SHA="$(shasum -a 256 "$WRAPPER_JAR" | awk '{print $1}')"
+    elif command -v sha256sum >/dev/null 2>&1; then
+        ACTUAL_SHA="$(sha256sum "$WRAPPER_JAR" | awk '{print $1}')"
+    else
+        echo "ERROR: Neither shasum nor sha256sum available to verify gradle-wrapper.jar integrity." >&2
+        exit 1
+    fi
+
+    if [ "$ACTUAL_SHA" != "$EXPECTED_WRAPPER_SHA256" ]; then
+        rm -f "$WRAPPER_JAR"
+        echo "ERROR: gradle-wrapper.jar SHA-256 mismatch (expected $EXPECTED_WRAPPER_SHA256, got $ACTUAL_SHA)." >&2
+        exit 1
+    fi
+}
 
 if [ ! -f "$WRAPPER_JAR" ]; then
     mkdir -p "$WRAPPER_DIR"
@@ -15,12 +33,39 @@ if [ ! -f "$WRAPPER_JAR" ]; then
     elif command -v wget >/dev/null 2>&1; then
         echo "Downloading gradle-wrapper.jar (v8.11.1)..."
         wget -qO "$WRAPPER_JAR" "$WRAPPER_JAR_URL"
-    elif command -v gradle >/dev/null 2>&1; then
-        echo "Generating gradle wrapper via local gradle..."
-        gradle wrapper --gradle-version 8.11.1
     else
-        echo "ERROR: gradle-wrapper.jar is missing and neither curl, wget, nor gradle is installed." >&2
+        echo "ERROR: gradle-wrapper.jar is missing and neither curl nor wget is installed." >&2
         exit 1
+    fi
+fi
+
+verify_wrapper_sha256
+
+# Auto-detect JDK 17 on macOS (Homebrew keg-only openjdk@17 or system Temurin) when JAVA_HOME is unset
+if [ -z "$JAVA_HOME" ]; then
+    if [ -x "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home/bin/java" ]; then
+        JAVA_HOME="/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"
+        export JAVA_HOME
+    elif [ -x "/usr/local/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home/bin/java" ]; then
+        JAVA_HOME="/usr/local/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"
+        export JAVA_HOME
+    elif [ -x "/usr/libexec/java_home" ] && /usr/libexec/java_home -v 17 >/dev/null 2>&1; then
+        JAVA_HOME="$(/usr/libexec/java_home -v 17)"
+        export JAVA_HOME
+    fi
+fi
+
+# Auto-detect ANDROID_HOME on macOS/Linux when unset and local.properties is absent
+if [ -z "$ANDROID_HOME" ] && [ ! -f "$APP_HOME/local.properties" ]; then
+    if [ -d "$HOME/Library/Android/sdk/platforms" ]; then
+        ANDROID_HOME="$HOME/Library/Android/sdk"
+        export ANDROID_HOME
+    elif [ -d "$HOME/Android/Sdk/platforms" ]; then
+        ANDROID_HOME="$HOME/Android/Sdk"
+        export ANDROID_HOME
+    elif [ -d "/opt/homebrew/share/android-commandlinetools/platforms" ]; then
+        ANDROID_HOME="/opt/homebrew/share/android-commandlinetools"
+        export ANDROID_HOME
     fi
 fi
 

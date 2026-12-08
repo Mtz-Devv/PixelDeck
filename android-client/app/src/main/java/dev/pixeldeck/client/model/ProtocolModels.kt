@@ -6,6 +6,11 @@ import kotlinx.serialization.json.JsonObject
 
 @Serializable
 enum class MessageType {
+    // Handshake & Encrypted Transport
+    @SerialName("SERVER_HELLO") SERVER_HELLO,
+    @SerialName("CLIENT_HELLO") CLIENT_HELLO,
+    @SerialName("ENCRYPTED") ENCRYPTED,
+
     // Pixel -> Mac
     @SerialName("AUTH_REQUEST") AUTH_REQUEST,
     @SerialName("EXECUTE_ACTION") EXECUTE_ACTION,
@@ -20,6 +25,7 @@ enum class MessageType {
     @SerialName("SYSTEM_METRICS") SYSTEM_METRICS,
     @SerialName("MEDIA_STATE") MEDIA_STATE,
     @SerialName("MAC_NOTIFICATION") MAC_NOTIFICATION,
+    @SerialName("NOTIFICATION_DISMISSED") NOTIFICATION_DISMISSED,
     @SerialName("ACTION_ACK") ACTION_ACK
 }
 
@@ -39,6 +45,28 @@ data class RawEnvelope(
 
 @Serializable
 object EmptyPayload
+
+// MARK: - Handshake & Encryption Payloads
+
+@Serializable
+data class ServerHelloPayload(
+    val ephemeralPublicKey: String,
+    val identityPublicKey: String,
+    val serverNonce: String,
+    val signature: String
+)
+
+@Serializable
+data class ClientHelloPayload(
+    val ephemeralPublicKey: String,
+    val clientNonce: String
+)
+
+@Serializable
+data class EncryptedEnvelopePayload(
+    val iv: String,
+    val ct: String
+)
 
 // MARK: - Pixel -> Mac Payloads
 
@@ -89,7 +117,9 @@ data class SystemMetricsPayload(
     val cpuPercent: Double = 0.0,
     val ramUsedGb: Double = 0.0,
     val ramTotalGb: Double = 16.0,
-    val tempCelsius: Double = 0.0
+    val tempCelsius: Double = 0.0,
+    val outputVolume: Int = 50,
+    val isMicMuted: Boolean = false
 )
 
 @Serializable
@@ -100,6 +130,7 @@ data class MediaStatePayload(
     val album: String = "",
     val durationMs: Long = 0L,
     val progressMs: Long = 0L,
+    val artworkId: String? = null,
     val artworkBase64: String? = null
 )
 
@@ -153,6 +184,7 @@ data class DeckButton(
     val iconType: DeckIconType = DeckIconType.SF_SYMBOL,
     val iconName: String? = null,
     val iconBase64: String? = null,
+    val iconSourcePath: String? = null,
     val action: DeckAction
 )
 

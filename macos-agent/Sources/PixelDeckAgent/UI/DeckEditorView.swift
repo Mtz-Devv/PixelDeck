@@ -8,9 +8,8 @@ struct DeckEditorView: View {
     @State private var draftConfig: DeckConfigPayload
     @State private var selectedPageId: String
     @State private var selectedSlotIndex: Int = 0
-    @State private var hasUnsavedChanges: Bool = false
-    @State private var draggedSlotIndex: Int?
     @State private var symbolSearchText: String = ""
+    @State private var importErrorMessage: String?
 
     init(coordinator: AgentCoordinator) {
         self.coordinator = coordinator
@@ -45,31 +44,82 @@ struct DeckEditorView: View {
                     .frame(minWidth: 300, idealWidth: 330, maxWidth: 380)
             }
         }
-        .frame(minWidth: 1060, minHeight: 650)
+        .frame(minWidth: 1080, minHeight: 650)
         .background(Color(nsColor: .windowBackgroundColor))
+        .onAppear {
+            coordinator.commitPendingEditorChanges = {
+                coordinator.saveAndSyncDeckConfig(draftConfig)
+                draftConfig = coordinator.deckConfig
+            }
+        }
+        .onChange(of: coordinator.editorSyncRevision) { _, _ in
+            draftConfig = coordinator.deckConfig
+            if !draftConfig.pages.contains(where: { $0.id == selectedPageId }) {
+                selectedPageId = draftConfig.pages.first?.id ?? ""
+            }
+        }
+        .alert("Error importando configuración", isPresented: Binding(
+            get: { importErrorMessage != nil },
+            set: { if !$0 { importErrorMessage = nil } }
+        )) {
+            Button("Aceptar", role: .cancel) { importErrorMessage = nil }
+        } message: {
+            Text(importErrorMessage ?? "")
+        }
+    }
+
+    private func markDirty() {
+        coordinator.hasUnsavedEditorChanges = true
+        coordinator.commitPendingEditorChanges = {
+            coordinator.saveAndSyncDeckConfig(draftConfig)
+            draftConfig = coordinator.deckConfig
+        }
     }
 
     // MARK: - Top Toolbar
 
     private var toolbarBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Image(systemName: "rectangle.grid.3x2.fill")
                 .font(.title3)
                 .foregroundStyle(.blue)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Editor de PixelDeck")
                     .font(.headline)
-                Text("Arrastra los botones para reorganizar la cuadrícula 5×3. Los cambios se sincronizan en vivo con tu Pixel.")
+                Text("Arrastra botones para organizar la cuadrícula 5×3. Sincronización cifrada en tiempo real.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
             Spacer()
 
-            if hasUnsavedChanges {
-                Label("Cambios sin guardar", systemImage: "circle.fill")
+            Button {
+                importDeckProfile()
+            } label: {
+                Label("Importar", systemImage: "square.and.arrow.down")
+            }
+            .buttonStyle(.bordered)
+            .help("Importar perfil JSON")
+
+            Button {
+                exportDeckProfile()
+            } label: {
+                Label("Exportar", systemImage: "square.and.arrow.up")
+            }
+            .buttonStyle(.bordered)
+            .help("Exportar perfil JSON")
+
+            if coordinator.hasUnsavedEditorChanges {
+                Label("Sin guardar", systemImage: "circle.fill")
                     .font(.caption)
                     .foregroundStyle(.orange)
+
+                Button("Descartar") {
+                    draftConfig = coordinator.deckConfig
+                    selectedPageId = draftConfig.pages.first?.id ?? ""
+                    coordinator.discardEditorChanges()
+                }
+                .buttonStyle(.bordered)
             } else {
                 Label("Sincronizado", systemImage: "checkmark.circle.fill")
                     .font(.caption)
@@ -79,7 +129,6 @@ struct DeckEditorView: View {
             Button {
                 coordinator.saveAndSyncDeckConfig(draftConfig)
                 draftConfig = coordinator.deckConfig
-                hasUnsavedChanges = false
             } label: {
                 Label("Guardar y Sincronizar", systemImage: "arrow.triangle.2.circlepath")
             }
@@ -119,7 +168,7 @@ struct DeckEditorView: View {
                         TextField("Nombre", text: $page.name)
                             .textFieldStyle(.plain)
                             .onChange(of: page.name) { _, _ in
-                                hasUnsavedChanges = true
+                                markDirty()
                             }
                         Spacer()
                         Text("\(page.buttons.count)")
@@ -144,7 +193,7 @@ struct DeckEditorView: View {
                 }
                 .onMove { indices, newOffset in
                     draftConfig.pages.move(fromOffsets: indices, toOffset: newOffset)
-                    hasUnsavedChanges = true
+                    markDirty()
                 }
             }
             .listStyle(.sidebar)
@@ -192,7 +241,6 @@ struct DeckEditorView: View {
                 .padding(.horizontal, 24)
                 .padding(.top, 18)
 
-                // OLED-styled Deck Preview Container
                 VStack(spacing: 12) {
                     let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 5)
                     LazyVGrid(columns: columns, spacing: 12) {
@@ -285,7 +333,7 @@ struct DeckEditorView: View {
                             .foregroundStyle(.secondary)
                         Text("Casilla vacía")
                             .font(.headline)
-                        Text("Crea un botón en esta posición para abrir apps, lanzar comandos en Kitty o controlar audio.")
+                        Text("Crea un botón en esta posición para abrir apps, lanzar comandos en Terminal/Kitty o controlar audio.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
@@ -307,7 +355,6 @@ struct DeckEditorView: View {
 
     @ViewBuilder
     private func inspectorForm(button: Binding<DeckButton>) -> some View {
-        // 1. Label
         VStack(alignment: .leading, spacing: 6) {
             Text("Etiqueta")
                 .font(.caption.weight(.semibold))
@@ -316,7 +363,6 @@ struct DeckEditorView: View {
                 .textFieldStyle(.roundedBorder)
         }
 
-        // 2. Accent Color
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Color de acento")
@@ -341,7 +387,7 @@ struct DeckEditorView: View {
                         .shadow(color: isChosen ? Color(hex: preset.hex).opacity(0.6) : .clear, radius: 4)
                         .onTapGesture {
                             button.wrappedValue.accentColor = preset.hex
-                            hasUnsavedChanges = true
+                            markDirty()
                         }
                         .help(preset.name)
                 }
@@ -353,7 +399,7 @@ struct DeckEditorView: View {
                     get: { Color(hex: button.wrappedValue.accentColor) },
                     set: { newColor in
                         button.wrappedValue.accentColor = newColor.toHex()
-                        hasUnsavedChanges = true
+                        markDirty()
                     }
                 ),
                 supportsOpacity: false
@@ -363,7 +409,6 @@ struct DeckEditorView: View {
 
         Divider()
 
-        // 3. Icon Configuration
         VStack(alignment: .leading, spacing: 8) {
             Text("Ícono")
                 .font(.caption.weight(.semibold))
@@ -383,7 +428,8 @@ struct DeckEditorView: View {
                     set: { newValue in
                         button.wrappedValue.iconName = newValue
                         button.wrappedValue.iconBase64 = IconRenderer.sfSymbolBase64(symbolName: newValue)
-                        hasUnsavedChanges = true
+                        button.wrappedValue.iconSourcePath = "sf:\(newValue)"
+                        markDirty()
                     }
                 ))
                 .textFieldStyle(.roundedBorder)
@@ -402,7 +448,8 @@ struct DeckEditorView: View {
                         Button {
                             button.wrappedValue.iconName = symbol
                             button.wrappedValue.iconBase64 = IconRenderer.sfSymbolBase64(symbolName: symbol)
-                            hasUnsavedChanges = true
+                            button.wrappedValue.iconSourcePath = "sf:\(symbol)"
+                            markDirty()
                         } label: {
                             Image(systemName: symbol)
                                 .font(.system(size: 14))
@@ -437,7 +484,8 @@ struct DeckEditorView: View {
                     Button("Elegir ícono de .app...") {
                         if let path = pickApplicationBundle() {
                             button.wrappedValue.iconBase64 = IconRenderer.appIconBase64(forAppPath: path)
-                            hasUnsavedChanges = true
+                            button.wrappedValue.iconSourcePath = path
+                            markDirty()
                         }
                     }
                     .buttonStyle(.bordered)
@@ -447,7 +495,6 @@ struct DeckEditorView: View {
 
         Divider()
 
-        // 4. Action Configuration
         VStack(alignment: .leading, spacing: 10) {
             Text("Acción")
                 .font(.caption.weight(.semibold))
@@ -466,7 +513,7 @@ struct DeckEditorView: View {
                 if newType == .runScript && (button.wrappedValue.action.workingDirectory ?? "").isEmpty {
                     button.wrappedValue.action.workingDirectory = "~"
                 }
-                hasUnsavedChanges = true
+                markDirty()
             }
 
             switch button.wrappedValue.action.type {
@@ -478,9 +525,14 @@ struct DeckEditorView: View {
                     HStack {
                         TextField("/Applications/Safari.app", text: Binding(
                             get: { button.wrappedValue.action.appPath ?? "" },
-                            set: {
-                                button.wrappedValue.action.appPath = $0
-                                hasUnsavedChanges = true
+                            set: { newPath in
+                                button.wrappedValue.action.appPath = newPath
+                                if button.wrappedValue.iconType == .appIcon,
+                                   let refreshed = IconRenderer.appIconBase64(forAppPath: newPath) {
+                                    button.wrappedValue.iconBase64 = refreshed
+                                    button.wrappedValue.iconSourcePath = newPath
+                                }
+                                markDirty()
                             }
                         ))
                         .textFieldStyle(.roundedBorder)
@@ -495,8 +547,9 @@ struct DeckEditorView: View {
                                 if let iconB64 = IconRenderer.appIconBase64(forAppPath: path) {
                                     button.wrappedValue.iconType = .appIcon
                                     button.wrappedValue.iconBase64 = iconB64
+                                    button.wrappedValue.iconSourcePath = path
                                 }
-                                hasUnsavedChanges = true
+                                markDirty()
                             }
                         }
                         .buttonStyle(.bordered)
@@ -505,7 +558,7 @@ struct DeckEditorView: View {
 
             case .runScript:
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Directorio de trabajo (Kitty)")
+                    Text("Directorio de trabajo (Kitty / Terminal)")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     HStack {
@@ -513,7 +566,7 @@ struct DeckEditorView: View {
                             get: { button.wrappedValue.action.workingDirectory ?? "~" },
                             set: {
                                 button.wrappedValue.action.workingDirectory = $0
-                                hasUnsavedChanges = true
+                                markDirty()
                             }
                         ))
                         .textFieldStyle(.roundedBorder)
@@ -521,7 +574,7 @@ struct DeckEditorView: View {
                         Button("Carpeta...") {
                             if let dir = pickDirectory() {
                                 button.wrappedValue.action.workingDirectory = dir
-                                hasUnsavedChanges = true
+                                markDirty()
                             }
                         }
                         .buttonStyle(.bordered)
@@ -534,7 +587,7 @@ struct DeckEditorView: View {
                         get: { button.wrappedValue.action.command ?? "" },
                         set: {
                             button.wrappedValue.action.command = $0
-                            hasUnsavedChanges = true
+                            markDirty()
                         }
                     ))
                     .font(.system(.caption, design: .monospaced))
@@ -549,7 +602,7 @@ struct DeckEditorView: View {
                     get: { button.wrappedValue.action.mediaCommand ?? .playPause },
                     set: { newCmd in
                         button.wrappedValue.action.mediaCommand = newCmd
-                        hasUnsavedChanges = true
+                        markDirty()
                     }
                 )) {
                     ForEach(MediaCommandType.allCases) { cmd in
@@ -560,7 +613,49 @@ struct DeckEditorView: View {
         }
     }
 
-    // MARK: - Helpers
+    // MARK: - Helpers & Import/Export
+
+    private func importDeckProfile() {
+        let panel = NSOpenPanel()
+        panel.title = "Importar perfil de PixelDeck (.json)"
+        panel.allowedContentTypes = [.json]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        do {
+            let data = try Data(contentsOf: url)
+            let decoded = try JSONDecoder().decode(DeckConfigPayload.self, from: data)
+            guard !decoded.pages.isEmpty else {
+                importErrorMessage = "El archivo JSON no contiene ninguna página válida."
+                return
+            }
+            draftConfig = decoded
+            selectedPageId = decoded.pages.first?.id ?? ""
+            selectedSlotIndex = 0
+            markDirty()
+        } catch {
+            importErrorMessage = "No se pudo leer el archivo JSON: \(error.localizedDescription)"
+        }
+    }
+
+    private func exportDeckProfile() {
+        let panel = NSSavePanel()
+        panel.title = "Exportar perfil de PixelDeck"
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "pixeldeck_profile.json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(draftConfig)
+            try data.write(to: url, options: .atomic)
+        } catch {
+            importErrorMessage = "No se pudo exportar el archivo: \(error.localizedDescription)"
+        }
+    }
 
     private func bindingForSelectedButton() -> Binding<DeckButton>? {
         guard let pageIdx = selectedPageIndex,
@@ -572,7 +667,7 @@ struct DeckEditorView: View {
             get: { draftConfig.pages[pageIdx].buttons[btnIdx] },
             set: { newValue in
                 draftConfig.pages[pageIdx].buttons[btnIdx] = newValue
-                hasUnsavedChanges = true
+                markDirty()
             }
         )
     }
@@ -586,16 +681,17 @@ struct DeckEditorView: View {
             iconType: .sfSymbol,
             iconName: "bolt.fill",
             iconBase64: IconRenderer.sfSymbolBase64(symbolName: "bolt.fill"),
+            iconSourcePath: "sf:bolt.fill",
             action: .runScript(directory: "~", command: "echo 'Hola desde PixelDeck'")
         )
         draftConfig.pages[pageIdx].buttons.append(newBtn)
-        hasUnsavedChanges = true
+        markDirty()
     }
 
     private func removeButton(at slotIndex: Int) {
         guard let pageIdx = selectedPageIndex else { return }
         draftConfig.pages[pageIdx].buttons.removeAll { $0.slotIndex == slotIndex }
-        hasUnsavedChanges = true
+        markDirty()
     }
 
     private func moveOrSwapSlot(from sourceSlot: Int, to targetSlot: Int) {
@@ -607,11 +703,11 @@ struct DeckEditorView: View {
             draftConfig.pages[pageIdx].buttons[sIdx].slotIndex = targetSlot
             draftConfig.pages[pageIdx].buttons[tIdx].slotIndex = sourceSlot
             selectedSlotIndex = targetSlot
-            hasUnsavedChanges = true
+            markDirty()
         } else if let sIdx = sourceIdx {
             draftConfig.pages[pageIdx].buttons[sIdx].slotIndex = targetSlot
             selectedSlotIndex = targetSlot
-            hasUnsavedChanges = true
+            markDirty()
         }
     }
 
@@ -620,7 +716,7 @@ struct DeckEditorView: View {
         draftConfig.pages.append(newPage)
         selectedPageId = newPage.id
         selectedSlotIndex = 0
-        hasUnsavedChanges = true
+        markDirty()
     }
 
     private func duplicatePage(_ page: DeckPage) {
@@ -633,13 +729,14 @@ struct DeckEditorView: View {
                 iconType: btn.iconType,
                 iconName: btn.iconName,
                 iconBase64: btn.iconBase64,
+                iconSourcePath: btn.iconSourcePath,
                 action: btn.action
             )
         }
         let copy = DeckPage(name: "\(page.name) (Copia)", buttons: copiedButtons)
         draftConfig.pages.append(copy)
         selectedPageId = copy.id
-        hasUnsavedChanges = true
+        markDirty()
     }
 
     private func deletePage(_ id: String) {
@@ -648,7 +745,7 @@ struct DeckEditorView: View {
         if selectedPageId == id {
             selectedPageId = draftConfig.pages.first?.id ?? ""
         }
-        hasUnsavedChanges = true
+        markDirty()
     }
 
     private func pickApplicationBundle() -> String? {

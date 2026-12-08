@@ -7,9 +7,16 @@ struct MenuBarPopoverView: View {
     let onQuit: () -> Void
 
     @State private var copiedPIN = false
+    @State private var showPairedDevices = false
+
+    private var formattedPIN: String {
+        let pin = coordinator.pairingPIN
+        guard pin.count == 6 else { return pin }
+        return "\(pin.prefix(3)) \(pin.suffix(3))"
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             // Header
             HStack {
                 HStack(spacing: 8) {
@@ -20,7 +27,7 @@ struct MenuBarPopoverView: View {
                         Text("PixelDeck Agent")
                             .font(.headline)
                         Text(coordinator.isServerRunning
-                             ? "Bonjour _pixeldeck._tcp · \(coordinator.localIPAddress):\(coordinator.serverPort)"
+                             ? "E2EE · \(coordinator.localIPAddress):\(coordinator.serverPort)"
                              : (coordinator.serverError ?? "Servidor detenido"))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -41,7 +48,7 @@ struct MenuBarPopoverView: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Text(coordinator.connectedClients.isEmpty ? "Esperando conexión" : "Conectado")
+                    Text(coordinator.connectedClients.isEmpty ? "Esperando conexión" : "Cifrado activo")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(coordinator.connectedClients.isEmpty ? .orange : .green)
                 }
@@ -68,8 +75,9 @@ struct MenuBarPopoverView: View {
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Image(systemName: "checkmark.circle.fill")
+                            Image(systemName: "lock.shield.fill")
                                 .foregroundStyle(.green)
+                                .help("Sesión cifrada ECDH P-256 + AES-256-GCM")
                         }
                     }
                 }
@@ -77,24 +85,25 @@ struct MenuBarPopoverView: View {
             .padding(10)
             .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
 
-            // Pairing PIN Card
+            // Pairing PIN & Paired Devices Card
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("PIN de Emparejamiento")
+                    Text("PIN de Emparejamiento (6 dígitos)")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    if coordinator.pairedDevicesCount > 0 {
-                        Text("\(coordinator.pairedDevicesCount) vinculado(s)")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                    TimelineView(.periodic(from: .now, by: 1.0)) { context in
+                        let remaining = max(0, Int(coordinator.pinExpiresAt.timeIntervalSince(context.date)))
+                        Text(remaining > 0 ? String(format: "%d:%02d", remaining / 60, remaining % 60) : "Expirado")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(remaining > 30 ? Color.secondary : Color.orange)
                     }
                 }
 
                 HStack(spacing: 10) {
-                    Text(coordinator.pairingPIN)
-                        .font(.system(size: 28, weight: .bold, design: .monospaced))
-                        .tracking(6)
+                    Text(formattedPIN)
+                        .font(.system(size: 24, weight: .bold, design: .monospaced))
+                        .tracking(3)
                         .foregroundStyle(.primary)
 
                     Spacer()
@@ -118,37 +127,97 @@ struct MenuBarPopoverView: View {
                         Image(systemName: "arrow.clockwise")
                     }
                     .buttonStyle(.bordered)
-                    .help("Generar nuevo PIN")
+                    .help("Renovar PIN por 5 minutos")
                 }
 
-                if coordinator.pairedDevicesCount > 0 {
-                    Button(role: .destructive) {
-                        coordinator.revokeAllPairedDevices()
-                    } label: {
-                        Label("Revocar tokens vinculados", systemImage: "key.slash")
-                            .font(.caption)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.red)
+                if !coordinator.serverFingerprint.isEmpty {
+                    Text("Huella ECDSA: \(coordinator.serverFingerprint)")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                }
+
+                if !coordinator.pairedDevices.isEmpty {
+                    Divider()
+                    DisclosureGroup(
+                        isExpanded: $showPairedDevices,
+                        content: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(coordinator.pairedDevices) { device in
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 0) {
+                                            Text(device.deviceName)
+                                                .font(.caption.weight(.medium))
+                                            Text(device.pairedAt.formatted(date: .abbreviated, time: .shortened))
+                                                .font(.system(size: 10))
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        Button(role: .destructive) {
+                                            coordinator.revokePairedDevice(id: device.id)
+                                        } label: {
+                                            Image(systemName: "trash")
+                                                .font(.caption)
+                                        }
+                                        .buttonStyle(.borderless)
+                                        .help("Desvincular \(device.deviceName)")
+                                    }
+                                }
+
+                                Button(role: .destructive) {
+                                    coordinator.revokeAllPairedDevices()
+                                } label: {
+                                    Label("Revocar todos los dispositivos", systemImage: "key.slash")
+                                        .font(.caption2)
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(.red)
+                                .padding(.top, 2)
+                            }
+                            .padding(.top, 4)
+                        },
+                        label: {
+                            Text("\(coordinator.pairedDevices.count) dispositivo(s) vinculado(s)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    )
                 }
             }
             .padding(10)
             .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
 
-            // Live Telemetry Strip
-            HStack(spacing: 12) {
+            // Live Telemetry Strip (CPU / RAM / Temp / Mic)
+            HStack(spacing: 10) {
                 TelemetryMiniMetric(label: "CPU", value: String(format: "%.0f%%", coordinator.metrics.cpuPercent), color: .cyan)
                 TelemetryMiniMetric(label: "RAM", value: String(format: "%.1f GB", coordinator.metrics.ramUsedGb), color: .green)
                 TelemetryMiniMetric(label: "Temp", value: String(format: "%.0f°C", coordinator.metrics.tempCelsius), color: .orange)
+                TelemetryMiniMetric(
+                    label: "Mic",
+                    value: coordinator.metrics.isMicMuted ? "MUTE" : "\(coordinator.metrics.outputVolume)%",
+                    color: coordinator.metrics.isMicMuted ? .red : .blue
+                )
             }
             .padding(.horizontal, 6)
+
+            // Launch at Login Toggle
+            Toggle(
+                isOn: Binding(
+                    get: { coordinator.launchAtLoginEnabled },
+                    set: { coordinator.setLaunchAtLogin($0) }
+                )
+            ) {
+                Label("Iniciar automáticamente con macOS", systemImage: "power.circle")
+                    .font(.caption)
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
 
             // Accessibility Permission Banner (for macOS Notifications)
             if !coordinator.hasAccessibilityPermission {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.yellow)
-                    Text("Accesibilidad requerida para leer notificaciones.")
+                    Text("Accesibilidad requerida para notificaciones.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -194,7 +263,7 @@ struct MenuBarPopoverView: View {
             }
         }
         .padding(16)
-        .frame(width: 336)
+        .frame(width: 356)
     }
 }
 

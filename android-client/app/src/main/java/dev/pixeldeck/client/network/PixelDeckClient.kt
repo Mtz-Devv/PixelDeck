@@ -7,6 +7,7 @@ import dev.pixeldeck.client.model.AuthResultPayload
 import dev.pixeldeck.client.model.DeckConfigPayload
 import dev.pixeldeck.client.model.DismissNotificationPayload
 import dev.pixeldeck.client.model.EmptyPayload
+import dev.pixeldeck.client.model.EncryptedEnvelopePayload
 import dev.pixeldeck.client.model.ExecuteActionPayload
 import dev.pixeldeck.client.model.MacNotificationPayload
 import dev.pixeldeck.client.model.MediaCommandPayload
@@ -14,12 +15,14 @@ import dev.pixeldeck.client.model.MediaCommandType
 import dev.pixeldeck.client.model.MediaStatePayload
 import dev.pixeldeck.client.model.MessageType
 import dev.pixeldeck.client.model.RawEnvelope
+import dev.pixeldeck.client.model.ServerHelloPayload
 import dev.pixeldeck.client.model.SystemMetricsPayload
 import dev.pixeldeck.client.model.WireEnvelope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,8 +47,20 @@ import java.util.concurrent.atomic.AtomicLong
 sealed interface ConnectionUiState {
     data object Searching : ConnectionUiState
     data class Connecting(val host: String, val port: Int) : ConnectionUiState
-    data class PairingRequired(val host: String, val port: Int, val errorMessage: String? = null) : ConnectionUiState
-    data class Connected(val serverName: String, val host: String, val port: Int) : ConnectionUiState
+    data class PairingRequired(
+        val host: String,
+        val port: Int,
+        val errorMessage: String? = null,
+        val serverFingerprint: String? = null
+    ) : ConnectionUiState
+
+    data class Connected(
+        val serverName: String,
+        val host: String,
+        val port: Int,
+        val serverFingerprint: String
+    ) : ConnectionUiState
+
     data class Disconnected(val reason: String? = null) : ConnectionUiState
 }
 
@@ -62,18 +77,20 @@ class PixelDeckClient(
 
     private val okHttpClient = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.MILLISECONDS) // Required for persistent WebSockets
+        .readTimeout(0, TimeUnit.MILLISECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
-    private var activeSocket: WebSocket? = null
+    @Volatile private var activeSocket: WebSocket? = null
+    @Volatile private var activeCryptoSession: ClientCryptoSession? = null
+    @Volatile private var pendingPinForHandshake: String? = null
     private var heartbeatJob: Job? = null
     private var reconnectJob: Job? = null
     private var targetHost: String? = null
     private var targetPort: Int = 8765
     private var reconnectAttempt: Int = 0
     private var isStoppedManually: Boolean = false
-    private val lastPongEpochMs = AtomicLong(0L)
+    private val lastInboundEpochMs = AtomicLong(0L)
 
     private val _connectionState = MutableStateFlow<ConnectionUiState>(ConnectionUiState.Searching)
     val connectionState: StateFlow<ConnectionUiState> = _connectionState.asStateFlow()
@@ -90,10 +107,13 @@ class PixelDeckClient(
     private val _notifications = MutableStateFlow<List<MacNotificationPayload>>(emptyList())
     val notifications: StateFlow<List<MacNotificationPayload>> = _notifications.asStateFlow()
 
-    private val _actionAcks = MutableSharedFlow<ActionAckPayload>(extraBufferCapacity = 16)
+    private val _actionAcks = MutableSharedFlow<ActionAckPayload>(extraBufferCapacity = 32)
     val actionAcks: SharedFlow<ActionAckPayload> = _actionAcks.asSharedFlow()
 
-    fun connect(host: String, port: Int) {
+    fun connect(rawHost: String, port: Int) {
+        val host = NsdDiscoveryManager.normalizeManualHost(rawHost)
+        if (host.isBlank() || port !in 1..65535) return
+
         if (targetHost == host && targetPort == port && activeSocket != null) {
             val current = _connectionState.value
             if (current is ConnectionUiState.Connected || current is ConnectionUiState.Connecting) {
@@ -111,17 +131,20 @@ class PixelDeckClient(
     }
 
     fun submitPairingPin(pin: String) {
+        val cleanPin = pin.trim()
         val socket = activeSocket
-        if (socket == null) {
+        val crypto = activeCryptoSession
+        if (socket == null || crypto == null) {
             val host = targetHost ?: return
-            openSocket(host, targetPort, pendingPin = pin)
+            openSocket(host, targetPort, pendingPin = cleanPin)
             return
         }
-        sendEnvelope(
+        sendEncryptedEnvelope(
             socket,
+            crypto,
             MessageType.AUTH_REQUEST,
             AuthRequestPayload(
-                pin = pin.trim(),
+                pin = cleanPin,
                 token = null,
                 deviceName = tokenStore.deviceDisplayName
             )
@@ -130,26 +153,30 @@ class PixelDeckClient(
 
     fun executeDeckButton(buttonId: String) {
         val socket = activeSocket ?: return
-        sendEnvelope(socket, MessageType.EXECUTE_ACTION, ExecuteActionPayload(buttonId = buttonId))
+        val crypto = activeCryptoSession ?: return
+        sendEncryptedEnvelope(socket, crypto, MessageType.EXECUTE_ACTION, ExecuteActionPayload(buttonId = buttonId))
     }
 
     fun sendMediaCommand(command: MediaCommandType) {
         val socket = activeSocket ?: return
-        sendEnvelope(socket, MessageType.MEDIA_COMMAND, MediaCommandPayload(command = command))
+        val crypto = activeCryptoSession ?: return
+        sendEncryptedEnvelope(socket, crypto, MessageType.MEDIA_COMMAND, MediaCommandPayload(command = command))
     }
 
     fun dismissNotification(notificationId: String) {
         _notifications.update { list -> list.filterNot { it.id == notificationId } }
         val socket = activeSocket ?: return
-        sendEnvelope(
+        val crypto = activeCryptoSession ?: return
+        sendEncryptedEnvelope(
             socket,
+            crypto,
             MessageType.DISMISS_NOTIFICATION,
             DismissNotificationPayload(notificationId = notificationId)
         )
     }
 
     fun forgetTokenAndReconnect() {
-        tokenStore.authToken = null
+        tokenStore.clearPairing()
         val host = targetHost
         if (host != null) {
             openSocket(host, targetPort)
@@ -162,60 +189,45 @@ class PixelDeckClient(
         heartbeatJob?.cancel()
         activeSocket?.close(1000, "Client shutdown")
         activeSocket = null
+        activeCryptoSession = null
+        scope.cancel()
+        runCatching {
+            okHttpClient.dispatcher.executorService.shutdown()
+            okHttpClient.connectionPool.evictAll()
+        }
         _connectionState.value = ConnectionUiState.Disconnected("Detenido")
     }
 
-    // MARK: - Internal WebSocket Lifecycle
+    // MARK: - Internal WebSocket & E2EE Lifecycle
 
     private fun openSocket(host: String, port: Int, pendingPin: String? = null) {
         reconnectJob?.cancel()
         heartbeatJob?.cancel()
         activeSocket?.cancel()
         activeSocket = null
+        activeCryptoSession = null
+        pendingPinForHandshake = pendingPin
 
         _connectionState.value = ConnectionUiState.Connecting(host, port)
 
-        val request = Request.Builder()
-            .url("ws://$host:$port/")
-            .build()
+        val request = runCatching {
+            Request.Builder()
+                .url("ws://$host:$port/")
+                .build()
+        }.getOrElse { err ->
+            _connectionState.value = ConnectionUiState.Disconnected("Dirección inválida: ${err.localizedMessage}")
+            return
+        }
 
         activeSocket = okHttpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 reconnectAttempt = 0
-                lastPongEpochMs.set(System.currentTimeMillis())
-
-                val savedToken = tokenStore.authToken
-                when {
-                    !pendingPin.isNullOrBlank() -> {
-                        sendEnvelope(
-                            webSocket,
-                            MessageType.AUTH_REQUEST,
-                            AuthRequestPayload(
-                                pin = pendingPin,
-                                token = null,
-                                deviceName = tokenStore.deviceDisplayName
-                            )
-                        )
-                    }
-                    !savedToken.isNullOrBlank() -> {
-                        sendEnvelope(
-                            webSocket,
-                            MessageType.AUTH_REQUEST,
-                            AuthRequestPayload(
-                                pin = null,
-                                token = savedToken,
-                                deviceName = tokenStore.deviceDisplayName
-                            )
-                        )
-                    }
-                    else -> {
-                        _connectionState.value = ConnectionUiState.PairingRequired(host, port, null)
-                    }
-                }
+                lastInboundEpochMs.set(System.currentTimeMillis())
+                // Wait for SERVER_HELLO before transmitting any credentials or application frames
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                handleIncomingMessage(webSocket, text, host, port)
+                handleOuterMessage(webSocket, text, host, port)
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -225,14 +237,18 @@ class PixelDeckClient(
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (activeSocket === webSocket) {
                     activeSocket = null
+                    activeCryptoSession = null
                     heartbeatJob?.cancel()
-                    scheduleReconnect("Conexión cerrada")
+                    if (_connectionState.value !is ConnectionUiState.PairingRequired) {
+                        scheduleReconnect("Conexión cerrada")
+                    }
                 }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (activeSocket === webSocket) {
                     activeSocket = null
+                    activeCryptoSession = null
                     heartbeatJob?.cancel()
                     scheduleReconnect(t.localizedMessage ?: "Error de red")
                 }
@@ -240,9 +256,108 @@ class PixelDeckClient(
         })
     }
 
-    private fun handleIncomingMessage(webSocket: WebSocket, text: String, host: String, port: Int) {
+    private fun handleOuterMessage(webSocket: WebSocket, text: String, host: String, port: Int) {
         val raw = runCatching { json.decodeFromString<RawEnvelope>(text) }.getOrNull() ?: return
-        lastPongEpochMs.set(System.currentTimeMillis())
+        lastInboundEpochMs.set(System.currentTimeMillis())
+
+        when (raw.type) {
+            "SERVER_HELLO" -> {
+                val serverHello = runCatching {
+                    json.decodeFromJsonElement<ServerHelloPayload>(raw.payload)
+                }.getOrNull() ?: run {
+                    webSocket.close(1002, "Malformed SERVER_HELLO")
+                    return
+                }
+
+                try {
+                    val handshake = ClientCryptoSession.establishFromServerHello(
+                        serverHello = serverHello,
+                        pinnedFingerprint = tokenStore.pinnedServerFingerprint
+                    )
+                    activeCryptoSession = handshake.session
+
+                    // Send cleartext CLIENT_HELLO to complete ECDH key agreement
+                    val helloText = json.encodeToString(
+                        WireEnvelope(type = MessageType.CLIENT_HELLO, payload = handshake.clientHello)
+                    )
+                    webSocket.send(helloText)
+
+                    // Immediately authenticate inside AES-256-GCM encrypted channel
+                    val pinToTry = pendingPinForHandshake
+                    pendingPinForHandshake = null
+                    val savedToken = tokenStore.authToken
+
+                    when {
+                        !pinToTry.isNullOrBlank() -> {
+                            sendEncryptedEnvelope(
+                                webSocket,
+                                handshake.session,
+                                MessageType.AUTH_REQUEST,
+                                AuthRequestPayload(
+                                    pin = pinToTry,
+                                    token = null,
+                                    deviceName = tokenStore.deviceDisplayName
+                                )
+                            )
+                        }
+                        !savedToken.isNullOrBlank() -> {
+                            sendEncryptedEnvelope(
+                                webSocket,
+                                handshake.session,
+                                MessageType.AUTH_REQUEST,
+                                AuthRequestPayload(
+                                    pin = null,
+                                    token = savedToken,
+                                    deviceName = tokenStore.deviceDisplayName
+                                )
+                            )
+                        }
+                        else -> {
+                            _connectionState.value = ConnectionUiState.PairingRequired(
+                                host = host,
+                                port = port,
+                                errorMessage = null,
+                                serverFingerprint = handshake.session.serverFingerprint
+                            )
+                        }
+                    }
+                } catch (mismatch: ServerIdentityMismatchException) {
+                    isStoppedManually = true
+                    webSocket.close(1008, "Identity mismatch")
+                    _connectionState.value = ConnectionUiState.PairingRequired(
+                        host = host,
+                        port = port,
+                        errorMessage = mismatch.message,
+                        serverFingerprint = mismatch.actualFingerprint
+                    )
+                } catch (sec: Exception) {
+                    webSocket.close(1002, "Handshake failed")
+                    scheduleReconnect("Fallo criptográfico: ${sec.localizedMessage}")
+                }
+            }
+
+            "ENCRYPTED" -> {
+                val crypto = activeCryptoSession ?: return
+                val encPayload = runCatching {
+                    json.decodeFromJsonElement<EncryptedEnvelopePayload>(raw.payload)
+                }.getOrNull() ?: return
+                val decryptedJson = runCatching { crypto.open(encPayload) }.getOrNull() ?: run {
+                    webSocket.close(1002, "GCM decryption error")
+                    return
+                }
+                handleDecryptedMessage(webSocket, crypto, decryptedJson, host, port)
+            }
+        }
+    }
+
+    private fun handleDecryptedMessage(
+        webSocket: WebSocket,
+        crypto: ClientCryptoSession,
+        decryptedText: String,
+        host: String,
+        port: Int
+    ) {
+        val raw = runCatching { json.decodeFromString<RawEnvelope>(decryptedText) }.getOrNull() ?: return
 
         when (raw.type) {
             "PONG" -> Unit
@@ -254,19 +369,21 @@ class PixelDeckClient(
 
                 if (payload.success) {
                     payload.token?.let { tokenStore.authToken = it }
+                    tokenStore.pinnedServerFingerprint = crypto.serverFingerprint
                     _connectionState.value = ConnectionUiState.Connected(
                         serverName = payload.serverName,
                         host = host,
-                        port = port
+                        port = port,
+                        serverFingerprint = crypto.serverFingerprint
                     )
-                    startHeartbeat(webSocket)
+                    startHeartbeat(webSocket, crypto)
                 } else {
-                    // Saved token was revoked or PIN was wrong
                     tokenStore.authToken = null
                     _connectionState.value = ConnectionUiState.PairingRequired(
                         host = host,
                         port = port,
-                        errorMessage = payload.reason ?: "PIN incorrecto"
+                        errorMessage = payload.reason ?: "PIN incorrecto",
+                        serverFingerprint = crypto.serverFingerprint
                     )
                 }
             }
@@ -286,10 +403,20 @@ class PixelDeckClient(
             }
 
             "MEDIA_STATE" -> {
-                val payload = runCatching {
+                val incoming = runCatching {
                     json.decodeFromJsonElement<MediaStatePayload>(raw.payload)
                 }.getOrNull() ?: return
-                _mediaState.value = payload
+                // Retain cached Base64 album artwork when artworkId matches and server omitted redundant bytes
+                _mediaState.update { prev ->
+                    if (incoming.artworkBase64 == null &&
+                        !incoming.artworkId.isNullOrBlank() &&
+                        incoming.artworkId == prev.artworkId
+                    ) {
+                        incoming.copy(artworkBase64 = prev.artworkBase64)
+                    } else {
+                        incoming
+                    }
+                }
             }
 
             "MAC_NOTIFICATION" -> {
@@ -298,7 +425,16 @@ class PixelDeckClient(
                 }.getOrNull() ?: return
                 _notifications.update { current ->
                     val withoutDup = current.filterNot { it.id == payload.id }
-                    (listOf(payload) + withoutDup).take(30)
+                    (listOf(payload) + withoutDup).take(25)
+                }
+            }
+
+            "NOTIFICATION_DISMISSED" -> {
+                val payload = runCatching {
+                    json.decodeFromJsonElement<DismissNotificationPayload>(raw.payload)
+                }.getOrNull() ?: return
+                _notifications.update { current ->
+                    current.filterNot { it.id == payload.notificationId }
                 }
             }
 
@@ -311,18 +447,18 @@ class PixelDeckClient(
         }
     }
 
-    private fun startHeartbeat(socket: WebSocket) {
+    private fun startHeartbeat(socket: WebSocket, crypto: ClientCryptoSession) {
         heartbeatJob?.cancel()
-        lastPongEpochMs.set(System.currentTimeMillis())
+        lastInboundEpochMs.set(System.currentTimeMillis())
         heartbeatJob = scope.launch {
             while (isActive && activeSocket === socket) {
                 delay(5_000L)
-                val silenceMs = System.currentTimeMillis() - lastPongEpochMs.get()
+                val silenceMs = System.currentTimeMillis() - lastInboundEpochMs.get()
                 if (silenceMs > 15_000L) {
                     socket.cancel()
                     break
                 }
-                sendEnvelope(socket, MessageType.PING, EmptyPayload)
+                sendEncryptedEnvelope(socket, crypto, MessageType.PING, EmptyPayload)
             }
         }
     }
@@ -346,8 +482,15 @@ class PixelDeckClient(
         }
     }
 
-    private inline fun <reified T> sendEnvelope(socket: WebSocket, type: MessageType, payload: T) {
-        val text = json.encodeToString(WireEnvelope(type = type, payload = payload))
-        socket.send(text)
+    private inline fun <reified T> sendEncryptedEnvelope(
+        socket: WebSocket,
+        crypto: ClientCryptoSession,
+        type: MessageType,
+        payload: T
+    ) {
+        val innerJson = json.encodeToString(WireEnvelope(type = type, payload = payload))
+        val encrypted = crypto.seal(innerJson)
+        val outerJson = json.encodeToString(WireEnvelope(type = MessageType.ENCRYPTED, payload = encrypted))
+        socket.send(outerJson)
     }
 }

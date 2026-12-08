@@ -2,10 +2,12 @@ import Darwin
 import Foundation
 import IOKit
 
-/// Reads real macOS Apple Silicon CPU, RAM, and thermal telemetry.
+/// Reads real macOS Apple Silicon CPU, RAM, thermal, and audio telemetry with demand-driven sleep when no consumers are active.
 final class SystemTelemetryService: @unchecked Sendable {
     private let queue = DispatchQueue(label: "dev.pixeldeck.telemetry", qos: .utility)
     private var timer: DispatchSourceTimer?
+    private var intervalSeconds: TimeInterval = 2.0
+    private var isActive = false
 
     private var prevUser: UInt32 = 0
     private var prevSystem: UInt32 = 0
@@ -14,47 +16,85 @@ final class SystemTelemetryService: @unchecked Sendable {
     private var hasPreviousCPUSample = false
 
     private let thermalReader = AppleSiliconThermalReader()
+    private let audioService: SystemAudioService
     private let onUpdate: @Sendable (SystemMetricsPayload) -> Void
 
-    init(onUpdate: @escaping @Sendable (SystemMetricsPayload) -> Void) {
+    init(audioService: SystemAudioService, onUpdate: @escaping @Sendable (SystemMetricsPayload) -> Void) {
+        self.audioService = audioService
         self.onUpdate = onUpdate
     }
 
     func start(intervalSeconds: TimeInterval = 2.0) {
         queue.async { [weak self] in
             guard let self else { return }
-            self.timer?.cancel()
-            // Prime CPU ticks
+            self.intervalSeconds = intervalSeconds
+            // Prime CPU ticks once
             _ = self.readCPUPercent()
-            let timer = DispatchSource.makeTimerSource(queue: self.queue)
-            timer.schedule(deadline: .now() + 0.5, repeating: intervalSeconds)
-            timer.setEventHandler { [weak self] in
-                guard let self else { return }
-                let metrics = self.sampleNow()
-                self.onUpdate(metrics)
+            if self.isActive {
+                self.scheduleTimerLocked()
             }
-            timer.resume()
-            self.timer = timer
+        }
+    }
+
+    /// Enables or pauses periodic telemetry sampling so background CPU usage is 0% when no Pixel is connected and the popover is closed.
+    func setActive(_ active: Bool) {
+        queue.async { [weak self] in
+            guard let self, self.isActive != active else { return }
+            self.isActive = active
+            if active {
+                _ = self.readCPUPercent()
+                let initial = self.sampleNow()
+                self.onUpdate(initial)
+                self.scheduleTimerLocked()
+            } else {
+                self.timer?.cancel()
+                self.timer = nil
+            }
+        }
+    }
+
+    func refreshAudioNow() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            let snapshot = self.sampleNow()
+            self.onUpdate(snapshot)
         }
     }
 
     func stop() {
         queue.async { [weak self] in
+            self?.isActive = false
             self?.timer?.cancel()
             self?.timer = nil
         }
+    }
+
+    private func scheduleTimerLocked() {
+        timer?.cancel()
+        let newTimer = DispatchSource.makeTimerSource(queue: queue)
+        newTimer.schedule(deadline: .now() + intervalSeconds, repeating: intervalSeconds, leeway: .milliseconds(250))
+        newTimer.setEventHandler { [weak self] in
+            guard let self, self.isActive else { return }
+            let metrics = self.sampleNow()
+            self.onUpdate(metrics)
+        }
+        newTimer.resume()
+        timer = newTimer
     }
 
     func sampleNow() -> SystemMetricsPayload {
         let cpu = readCPUPercent()
         let (ramUsed, ramTotal) = readMemoryGB()
         let temp = thermalReader.readTemperatureCelsius(cpuFallbackLoad: cpu)
+        let audio = audioService.readSnapshot()
 
         return SystemMetricsPayload(
             cpuPercent: (cpu * 10.0).rounded() / 10.0,
             ramUsedGb: (ramUsed * 100.0).rounded() / 100.0,
             ramTotalGb: (ramTotal * 100.0).rounded() / 100.0,
-            tempCelsius: (temp * 10.0).rounded() / 10.0
+            tempCelsius: (temp * 10.0).rounded() / 10.0,
+            outputVolume: audio.outputVolume,
+            isMicMuted: audio.isMicMuted
         )
     }
 
@@ -125,7 +165,6 @@ final class SystemTelemetryService: @unchecked Sendable {
         }
 
         let pageSize = Double(sysconf(_SC_PAGESIZE))
-        // Matches macOS Activity Monitor "Memory Used" (App + Wired + Compressed)
         let appPages = Double(vmStats.internal_page_count) - Double(vmStats.purgeable_count)
         let wiredPages = Double(vmStats.wire_count)
         let compressedPages = Double(vmStats.compressor_page_count)
@@ -136,7 +175,7 @@ final class SystemTelemetryService: @unchecked Sendable {
     }
 }
 
-// MARK: - Apple Silicon IOKit HID Thermal Reader + Safe Fallback
+// MARK: - Apple Silicon IOKit HID Thermal Reader (Cached Client) + Safe Fallback
 
 private final class AppleSiliconThermalReader {
     private typealias CreateClientFn = @convention(c) (CFAllocator?) -> CFTypeRef?
@@ -153,6 +192,9 @@ private final class AppleSiliconThermalReader {
     private let copyProperty: CopyPropertyFn?
     private let copyEvent: CopyEventFn?
     private let getFloatValue: GetFloatValueFn?
+
+    // Cached HID event system client reused across samples instead of recreating every 2s
+    private var cachedHIDClient: CFTypeRef?
 
     init() {
         let handle = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY)
@@ -175,6 +217,7 @@ private final class AppleSiliconThermalReader {
     }
 
     deinit {
+        cachedHIDClient = nil
         if let ioKitHandle {
             dlclose(ioKitHandle)
         }
@@ -187,30 +230,35 @@ private final class AppleSiliconThermalReader {
         return thermalStateFallback(cpuLoad: cpuFallbackLoad)
     }
 
-    private func readAppleSiliconHIDTemperature() -> Double? {
-        guard let createClient,
-              let setMatching,
-              let copyServices,
-              let copyProperty,
-              let copyEvent,
-              let getFloatValue else {
+    private func getOrCreateClient() -> CFTypeRef? {
+        if let cachedHIDClient {
+            return cachedHIDClient
+        }
+        guard let createClient, let setMatching, let client = createClient(kCFAllocatorDefault) else {
             return nil
         }
-
-        guard let client = createClient(kCFAllocatorDefault) else { return nil }
-
-        // kHIDPage_AppleVendor = 0xFF00, kHIDUsage_AppleVendor_TemperatureSensor = 0x0005
         let matching: [String: Any] = [
             "PrimaryUsagePage": 0xFF00,
             "PrimaryUsage": 0x0005
         ]
         setMatching(client, matching as CFDictionary)
+        cachedHIDClient = client
+        return client
+    }
 
-        guard let servicesCF = copyServices(client) else { return nil }
+    private func readAppleSiliconHIDTemperature() -> Double? {
+        guard let copyServices,
+              let copyProperty,
+              let copyEvent,
+              let getFloatValue,
+              let client = getOrCreateClient(),
+              let servicesCF = copyServices(client) else {
+            return nil
+        }
+
         let count = CFArrayGetCount(servicesCF)
         guard count > 0 else { return nil }
 
-        // kIOHIDEventTypeTemperature = 15, field = (15 << 16) = 0x000F0000
         let tempEventType: Int64 = 15
         let tempField: UInt32 = 15 << 16
 
@@ -240,7 +288,6 @@ private final class AppleSiliconThermalReader {
         return preferred.reduce(0.0, +) / Double(preferred.count)
     }
 
-    /// Safe fallback derived from macOS thermal pressure state and current CPU load.
     private func thermalStateFallback(cpuLoad: Double) -> Double {
         let baseTemp: Double
         switch ProcessInfo.processInfo.thermalState {

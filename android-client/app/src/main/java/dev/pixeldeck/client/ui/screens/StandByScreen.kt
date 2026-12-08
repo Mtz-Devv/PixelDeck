@@ -18,15 +18,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NightsStay
@@ -36,8 +38,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Thunderstorm
-import androidx.compose.material.icons.rounded.VolumeDown
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.WbCloudy
 import androidx.compose.material.icons.rounded.WbSunny
@@ -90,10 +90,10 @@ fun StandByScreen(
     Row(
         modifier = modifier
             .fillMaxSize()
-            .padding(top = 14.dp, bottom = 14.dp, end = 16.dp),
+            .padding(top = 12.dp, bottom = 12.dp, end = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // LEFT COLUMN: Large Clock + Local Weather + Spotify Card
+        // LEFT COLUMN: Large Clock + Local Weather + Media & Audio Card
         Column(
             modifier = Modifier
                 .weight(1.05f)
@@ -113,6 +113,8 @@ fun StandByScreen(
 
             SpotifyCard(
                 mediaState = mediaState,
+                outputVolume = metrics.outputVolume,
+                isMicMuted = metrics.isMicMuted,
                 onMediaCommand = onMediaCommand,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -183,7 +185,7 @@ private fun ClockHeroCard(modifier: Modifier = Modifier) {
             Text(
                 text = timeStr,
                 color = OledColors.TextPrimary,
-                fontSize = 68.sp,
+                fontSize = 66.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = (-2).sp,
                 maxLines = 1
@@ -269,6 +271,8 @@ private fun WeatherCard(
 @Composable
 private fun SpotifyCard(
     mediaState: MediaStatePayload,
+    outputVolume: Int,
+    isMicMuted: Boolean,
     onMediaCommand: (MediaCommandType) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -276,8 +280,23 @@ private fun SpotifyCard(
     val artworkBitmap by rememberDecodedBase64Bitmap(mediaState.artworkBase64)
     val hasTrack = mediaState.track.isNotBlank()
 
+    // Smooth local progress interpolation so macOS doesn't need to push heavy snapshots every second
+    var localProgressMs by remember(mediaState.track, mediaState.progressMs, mediaState.isPlaying) {
+        mutableLongStateOf(mediaState.progressMs)
+    }
+
+    LaunchedEffect(mediaState.isPlaying, mediaState.progressMs, mediaState.durationMs, mediaState.track) {
+        localProgressMs = mediaState.progressMs
+        if (mediaState.isPlaying && mediaState.durationMs > 0L) {
+            while (localProgressMs < mediaState.durationMs) {
+                delay(1_000L)
+                localProgressMs = (localProgressMs + 1_000L).coerceAtMost(mediaState.durationMs)
+            }
+        }
+    }
+
     val progress = if (mediaState.durationMs > 0L) {
-        (mediaState.progressMs.toFloat() / mediaState.durationMs.toFloat()).coerceIn(0f, 1f)
+        (localProgressMs.toFloat() / mediaState.durationMs.toFloat()).coerceIn(0f, 1f)
     } else {
         0f
     }
@@ -295,7 +314,6 @@ private fun SpotifyCard(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Album Artwork
             Box(
                 modifier = Modifier
                     .size(72.dp)
@@ -321,13 +339,12 @@ private fun SpotifyCard(
                 }
             }
 
-            // Track Info
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Text(
-                    text = if (hasTrack) mediaState.track else "Spotify en reposo",
+                    text = if (hasTrack) mediaState.track else "Multimedia en reposo",
                     color = OledColors.TextPrimary,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
@@ -335,25 +352,22 @@ private fun SpotifyCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (hasTrack) mediaState.artist else "Inicia música en tu Mac",
+                    text = if (hasTrack) mediaState.artist else "Spotify o Apple Music en tu Mac",
                     color = OledColors.TextSecondary,
                     fontSize = 13.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (mediaState.album.isNotBlank()) {
-                    Text(
-                        text = mediaState.album,
-                        color = OledColors.TextTertiary,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = if (mediaState.album.isNotBlank()) mediaState.album else "Volumen Mac: $outputVolume%",
+                    color = OledColors.TextTertiary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
 
-        // Progress Bar
         LinearProgressIndicator(
             progress = { progress },
             modifier = Modifier
@@ -364,33 +378,36 @@ private fun SpotifyCard(
             trackColor = Color.White.copy(alpha = 0.12f)
         )
 
-        // Controls Row
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 MediaIconButton(
-                    icon = Icons.Rounded.VolumeDown,
-                    description = "Bajar volumen",
+                    icon = Icons.AutoMirrored.Rounded.VolumeDown,
+                    description = "Bajar volumen ($outputVolume%)",
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onMediaCommand(MediaCommandType.VOL_DOWN)
                     }
                 )
                 MediaIconButton(
-                    icon = Icons.Rounded.VolumeUp,
-                    description = "Subir volumen",
+                    icon = Icons.AutoMirrored.Rounded.VolumeUp,
+                    description = "Subir volumen ($outputVolume%)",
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onMediaCommand(MediaCommandType.VOL_UP)
                     }
                 )
                 MediaIconButton(
-                    icon = Icons.Rounded.MicOff,
-                    description = "Silenciar micrófono",
-                    tint = OledColors.IosRed,
+                    icon = if (isMicMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                    description = if (isMicMuted) "Activar micrófono" else "Silenciar micrófono",
+                    tint = if (isMicMuted) Color.White else OledColors.TextPrimary,
+                    containerColor = if (isMicMuted) OledColors.IosRed else OledColors.GlassElevated,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         onMediaCommand(MediaCommandType.MUTE_MIC)
@@ -446,13 +463,14 @@ private fun MediaIconButton(
     icon: ImageVector,
     description: String,
     tint: Color = OledColors.TextPrimary,
+    containerColor: Color = OledColors.GlassElevated,
     onClick: () -> Unit
 ) {
     Box(
         modifier = Modifier
             .size(38.dp)
             .clip(CircleShape)
-            .background(OledColors.GlassElevated)
+            .background(containerColor)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -490,13 +508,25 @@ private fun TelemetryRingsCard(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(
-            text = "APPLE SILICON TELEMETRY",
-            color = OledColors.TextTertiary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.sp
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "APPLE SILICON TELEMETRY",
+                color = OledColors.TextTertiary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp
+            )
+            Text(
+                text = if (metrics.isMicMuted) "MIC SILENCIADO · VOL ${metrics.outputVolume}%" else "VOL ${metrics.outputVolume}%",
+                color = if (metrics.isMicMuted) OledColors.IosRed else OledColors.TextTertiary,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -737,7 +767,7 @@ private fun NotificationRowItem(
                 .size(28.dp)
                 .clip(CircleShape)
                 .background(Color.White.copy(alpha = 0.08f))
-                .clickable(onClick = onDismiss),
+            .clickable(onClick = onDismiss),
             contentAlignment = Alignment.Center
         ) {
             Icon(

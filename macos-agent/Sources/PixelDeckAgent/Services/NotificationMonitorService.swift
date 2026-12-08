@@ -2,46 +2,63 @@ import AppKit
 import ApplicationServices
 import Foundation
 
-/// Monitors macOS NotificationCenter banners via AXUIElement with safe Accessibility permission handling.
+/// Monitors macOS NotificationCenter banners via event-driven `AXObserver` (with debounced scans,
+/// bounded memory cache, and synchronized dismissal across connected clients).
 @MainActor
 final class NotificationMonitorService {
-    private var pollTimer: Timer?
+    private static let maxStoredNotifications = 25
+    private static let notificationTTLSeconds: TimeInterval = 4 * 3600 // 4 hours
+
+    private struct StoredNotification {
+        let payload: MacNotificationPayload
+        let receivedAt: Date
+    }
+
+    private var healthTimer: Timer?
+    private var debounceScanTask: Task<Void, Never>?
     private var axObserver: AXObserver?
     private var observedPID: pid_t?
 
-    // Map notification ID -> AXUIElement for dismiss support
     private var activeElements: [String: AXUIElement] = [:]
-    // Track seen notification fingerprints to avoid duplicates while banner stays visible
     private var seenFingerprints: [String: String] = [:] // fingerprint -> notificationId
-    private var activePayloads: [String: MacNotificationPayload] = [:]
-    private var iconCache: [String: String] = [:] // appName -> base64 PNG
+    private var storedNotifications: [StoredNotification] = [] // Bounded FIFO feed (newest first)
+    private var iconCache: [String: String] = [:]
 
     private let onNewNotification: (MacNotificationPayload) -> Void
+    private let onNotificationDismissed: (String) -> Void
     private let onPermissionChanged: (Bool) -> Void
 
     private(set) var isTrusted: Bool = AXIsProcessTrusted()
 
     init(
         onNewNotification: @escaping (MacNotificationPayload) -> Void,
+        onNotificationDismissed: @escaping (String) -> Void = { _ in },
         onPermissionChanged: @escaping (Bool) -> Void
     ) {
         self.onNewNotification = onNewNotification
+        self.onNotificationDismissed = onNotificationDismissed
         self.onPermissionChanged = onPermissionChanged
     }
 
     func start() {
         refreshPermissionStatus(prompt: false)
-        pollTimer?.invalidate()
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+        healthCheckAndAttach()
+
+        // Lightweight 8s health/permission check instead of 1.5s full-AX-tree polling;
+        // real-time banner arrival is driven immediately by `AXObserver`.
+        healthTimer?.invalidate()
+        healthTimer = Timer.scheduledTimer(withTimeInterval: 8.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                self?.tick()
+                self?.healthCheckAndAttach()
             }
         }
     }
 
     func stop() {
-        pollTimer?.invalidate()
-        pollTimer = nil
+        healthTimer?.invalidate()
+        healthTimer = nil
+        debounceScanTask?.cancel()
+        debounceScanTask = nil
         tearDownObserver()
     }
 
@@ -56,8 +73,10 @@ final class NotificationMonitorService {
         }
     }
 
+    /// Returns bounded, non-expired notifications ordered oldest -> newest so clients replay them in order.
     func currentActiveNotifications() -> [MacNotificationPayload] {
-        Array(activePayloads.values)
+        pruneExpiredNotifications()
+        return storedNotifications.reversed().map(\.payload)
     }
 
     func dismissNotification(id: String) {
@@ -65,13 +84,15 @@ final class NotificationMonitorService {
             attemptAXDismiss(element: element)
         }
         activeElements.removeValue(forKey: id)
-        activePayloads.removeValue(forKey: id)
+        storedNotifications.removeAll { $0.payload.id == id }
         seenFingerprints = seenFingerprints.filter { $0.value != id }
+        onNotificationDismissed(id)
     }
 
-    // MARK: - Polling & AXObserver
+    // MARK: - Health Check & Event-Driven AXObserver
 
-    private func tick() {
+    private func healthCheckAndAttach() {
+        pruneExpiredNotifications()
         refreshPermissionStatus(prompt: false)
         guard isTrusted else {
             tearDownObserver()
@@ -85,9 +106,17 @@ final class NotificationMonitorService {
 
         if observedPID != ncApp.processIdentifier {
             attachObserver(to: ncApp.processIdentifier)
+            scanNotificationCenterWindows(pid: ncApp.processIdentifier)
         }
+    }
 
-        scanNotificationCenterWindows(pid: ncApp.processIdentifier)
+    private func scheduleDebouncedScan() {
+        debounceScanTask?.cancel()
+        debounceScanTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 180_000_000) // 180ms coalesce burst layout events
+            guard !Task.isCancelled, let self, let pid = self.observedPID else { return }
+            self.scanNotificationCenterWindows(pid: pid)
+        }
     }
 
     private func refreshPermissionStatus(prompt: Bool) {
@@ -116,9 +145,7 @@ final class NotificationMonitorService {
             guard let refcon else { return }
             let monitor = Unmanaged<NotificationMonitorService>.fromOpaque(refcon).takeUnretainedValue()
             Task { @MainActor in
-                if let pid = monitor.observedPID {
-                    monitor.scanNotificationCenterWindows(pid: pid)
-                }
+                monitor.scheduleDebouncedScan()
             }
         }
 
@@ -129,6 +156,7 @@ final class NotificationMonitorService {
         let refcon = Unmanaged.passUnretained(self).toOpaque()
 
         AXObserverAddNotification(observer, appElement, kAXWindowCreatedNotification as CFString, refcon)
+        AXObserverAddNotification(observer, appElement, kAXUIElementDestroyedNotification as CFString, refcon)
         AXObserverAddNotification(observer, appElement, kAXLayoutChangedNotification as CFString, refcon)
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
 
@@ -144,9 +172,11 @@ final class NotificationMonitorService {
         observedPID = nil
     }
 
-    // MARK: - AX Tree Scanning
+    // MARK: - AX Tree Scanning & Bounded Storage
 
     private func scanNotificationCenterWindows(pid: pid_t) {
+        pruneExpiredNotifications()
+
         let appElement = AXUIElementCreateApplication(pid)
         var windowsValue: CFTypeRef?
         let result = AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windowsValue)
@@ -187,15 +217,44 @@ final class NotificationMonitorService {
 
                 seenFingerprints[fingerprint] = notifId
                 activeElements[notifId] = node
-                activePayloads[notifId] = payload
+                recordNotification(payload)
                 onNewNotification(payload)
             }
         }
 
-        // Prune banners that have disappeared from macOS screen so repeated identical notifications can re-trigger later
+        // Release AXUIElement references once banners slide off-screen so identical notifications can re-trigger later
         for (fingerprint, id) in seenFingerprints where !currentlyVisibleFingerprints.contains(fingerprint) {
             seenFingerprints.removeValue(forKey: fingerprint)
             activeElements.removeValue(forKey: id)
+        }
+    }
+
+    private func recordNotification(_ payload: MacNotificationPayload) {
+        storedNotifications.removeAll {
+            $0.payload.id == payload.id ||
+            ($0.payload.appName == payload.appName && $0.payload.title == payload.title && $0.payload.body == payload.body)
+        }
+        storedNotifications.insert(StoredNotification(payload: payload, receivedAt: Date()), at: 0)
+        if storedNotifications.count > Self.maxStoredNotifications {
+            let evicted = storedNotifications.suffix(from: Self.maxStoredNotifications)
+            for item in evicted {
+                activeElements.removeValue(forKey: item.payload.id)
+            }
+            storedNotifications = Array(storedNotifications.prefix(Self.maxStoredNotifications))
+        }
+    }
+
+    private func pruneExpiredNotifications() {
+        let cutoff = Date().addingTimeInterval(-Self.notificationTTLSeconds)
+        storedNotifications.removeAll { entry in
+            if entry.receivedAt < cutoff {
+                activeElements.removeValue(forKey: entry.payload.id)
+                return true
+            }
+            return false
+        }
+        if iconCache.count > 48 {
+            iconCache.removeAll(keepingCapacity: true)
         }
     }
 
@@ -242,12 +301,9 @@ final class NotificationMonitorService {
     }
 
     private func parseBannerTexts(_ texts: [String], node: AXUIElement) -> (appName: String, title: String, body: String) {
-        // Deduplicate sequential identical lines
         var cleaned: [String] = []
-        for item in texts {
-            if cleaned.last != item {
-                cleaned.append(item)
-            }
+        for item in texts where cleaned.last != item {
+            cleaned.append(item)
         }
 
         let nodeDesc = copyStringAttribute(node, kAXDescriptionAttribute as CFString) ?? ""
@@ -269,20 +325,17 @@ final class NotificationMonitorService {
     }
 
     private func attemptAXDismiss(element: AXUIElement) {
-        // 1. Try custom/standard AXCancel or AXClose actions on the banner
         var actionsRef: CFArray?
         if AXUIElementCopyActionNames(element, &actionsRef) == .success,
-           let actions = actionsRef as? [String] {
-            if let closeAction = actions.first(where: {
-                let lower = $0.lowercased()
-                return lower.contains("close") || lower.contains("cancel") || lower.contains("clear") || lower.contains("cerrar")
-            }) {
-                AXUIElementPerformAction(element, closeAction as CFString)
-                return
-            }
+           let actions = actionsRef as? [String],
+           let closeAction = actions.first(where: {
+               let lower = $0.lowercased()
+               return lower.contains("close") || lower.contains("cancel") || lower.contains("clear") || lower.contains("cerrar")
+           }) {
+            AXUIElementPerformAction(element, closeAction as CFString)
+            return
         }
 
-        // 2. Fallback: find Close/Clear button child and press it
         if let closeButton = findCloseButton(in: element, depth: 0) {
             AXUIElementPerformAction(closeButton, kAXPressAction as CFString)
         }
@@ -337,7 +390,6 @@ final class NotificationMonitorService {
             return (bundleId, nil)
         }
 
-        // Check /Applications/<appName>.app
         let candidatePath = "/Applications/\(appName).app"
         if FileManager.default.fileExists(atPath: candidatePath) {
             let bundleId = Bundle(path: candidatePath)?.bundleIdentifier ?? "app.\(appName.lowercased())"

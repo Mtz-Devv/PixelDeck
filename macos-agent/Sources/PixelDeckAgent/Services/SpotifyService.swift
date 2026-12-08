@@ -1,270 +1,385 @@
 import AppKit
+import CryptoKit
 import Foundation
 
-/// Reads Spotify playback metadata/artwork and dispatches media & system audio commands via NSAppleScript.
-final class SpotifyService: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "dev.pixeldeck.spotify", qos: .utility)
-    private var timer: DispatchSourceTimer?
+/// Event-driven & demand-paused media controller for Spotify and Apple Music, paired with native CoreAudio volume/mic control.
+/// Runs on `@MainActor` so `NSAppleScript` execution is 100% thread-safe per Apple documentation.
+@MainActor
+final class SpotifyService {
+    private let audioService: SystemAudioService
+    private let onStateUpdate: (MediaStatePayload) -> Void
+    private let onAudioMetricsChanged: () -> Void
+
+    private var progressSyncTimer: Timer?
+    private var distributedObservers: [NSObjectProtocol] = []
+    private var isActive = false
 
     private var cachedArtworkURL: String = ""
+    private var cachedArtworkId: String?
     private var cachedArtworkBase64: String?
-    private var lastEmittedState: MediaStatePayload?
-    private var savedMicVolume: Int = 75
+    private var lastBroadcastArtworkId: String?
+    private var lastFullState: MediaStatePayload = .idle
 
-    private let onStateUpdate: @Sendable (MediaStatePayload) -> Void
+    // Precompiled AppleScripts so we never re-parse/compile AppleScript source on every poll
+    private lazy var spotifyPollScript: NSAppleScript? = Self.compile("""
+    if application "Spotify" is running then
+        tell application "Spotify"
+            try
+                set pState to player state as string
+                if pState is "stopped" then
+                    return {"STOPPED"}
+                end if
+                set tName to name of current track as string
+                set tArtist to artist of current track as string
+                set tAlbum to album of current track as string
+                set tDuration to (duration of current track) as real
+                set tPos to (player position) as real
+                set tArt to artwork url of current track as string
+                return {pState, tName, tArtist, tAlbum, tDuration, tPos, tArt}
+            on error
+                return {"STOPPED"}
+            end try
+        end tell
+    else
+        return {"NOT_RUNNING"}
+    end if
+    """)
 
-    init(onStateUpdate: @escaping @Sendable (MediaStatePayload) -> Void) {
+    private lazy var appleMusicPollScript: NSAppleScript? = Self.compile("""
+    if application "Music" is running then
+        tell application "Music"
+            try
+                set pState to player state as string
+                if pState is "stopped" then
+                    return {"STOPPED"}
+                end if
+                set tName to name of current track as string
+                set tArtist to artist of current track as string
+                set tAlbum to album of current track as string
+                set tDurationSec to (duration of current track) as real
+                set tPos to (player position) as real
+                return {pState, tName, tArtist, tAlbum, tDurationSec * 1000.0, tPos, ""}
+            on error
+                return {"STOPPED"}
+            end try
+        end tell
+    else
+        return {"NOT_RUNNING"}
+    end if
+    """)
+
+    init(
+        audioService: SystemAudioService,
+        onStateUpdate: @escaping (MediaStatePayload) -> Void,
+        onAudioMetricsChanged: @escaping () -> Void = {}
+    ) {
+        self.audioService = audioService
         self.onStateUpdate = onStateUpdate
+        self.onAudioMetricsChanged = onAudioMetricsChanged
     }
 
-    func start(intervalSeconds: TimeInterval = 1.5) {
-        queue.async { [weak self] in
-            guard let self else { return }
-            self.timer?.cancel()
-            let timer = DispatchSource.makeTimerSource(queue: self.queue)
-            timer.schedule(deadline: .now() + 0.5, repeating: intervalSeconds)
-            timer.setEventHandler { [weak self] in
-                self?.pollSpotify()
-            }
-            timer.resume()
-            self.timer = timer
+    func start() {
+        registerDistributedNotificationObservers()
+        if isActive {
+            pollMediaState(forceIncludeArtwork: true)
+            updateProgressTimer()
+        }
+    }
+
+    func setActive(_ active: Bool) {
+        guard isActive != active else { return }
+        isActive = active
+        if active {
+            pollMediaState(forceIncludeArtwork: true)
+            updateProgressTimer()
+        } else {
+            progressSyncTimer?.invalidate()
+            progressSyncTimer = nil
         }
     }
 
     func stop() {
-        queue.async { [weak self] in
-            self?.timer?.cancel()
-            self?.timer = nil
+        isActive = false
+        progressSyncTimer?.invalidate()
+        progressSyncTimer = nil
+        let dnc = DistributedNotificationCenter.default()
+        for token in distributedObservers {
+            dnc.removeObserver(token)
         }
+        distributedObservers.removeAll()
     }
 
-    func currentStateSnapshot() -> MediaStatePayload {
-        queue.sync {
-            lastEmittedState ?? .idle
-        }
+    /// Full snapshot including `artworkBase64` for newly authenticated clients.
+    func fullStateSnapshot() -> MediaStatePayload {
+        lastFullState
     }
 
     func executeCommand(_ command: MediaCommandType) async -> (Bool, String) {
-        await withCheckedContinuation { continuation in
-            queue.async { [weak self] in
-                guard let self else {
-                    continuation.resume(returning: (false, "SpotifyService unavailable"))
-                    return
-                }
-                let result = self.runCommandSync(command)
-                // Immediately refresh Spotify state after a playback command
-                if command == .playPause || command == .next || command == .previous {
-                    self.queue.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-                        self?.pollSpotify(forceEmit: true)
-                    }
-                }
-                continuation.resume(returning: result)
+        switch command {
+        case .volUp:
+            let result = await audioService.adjustOutputVolume(deltaPercent: 6)
+            onAudioMetricsChanged()
+            return result
+
+        case .volDown:
+            let result = await audioService.adjustOutputVolume(deltaPercent: -6)
+            onAudioMetricsChanged()
+            return result
+
+        case .muteMic:
+            let result = await audioService.toggleMicMute()
+            onAudioMetricsChanged()
+            return result
+
+        case .playPause:
+            let ok = executePlaybackScript(spotifyCmd: "playpause", musicCmd: "playpause", launchSpotifyIfClosed: true)
+            scheduleImmediateRefresh()
+            return (ok, ok ? "Reproducir / Pausar" : "Error controlando reproducción")
+
+        case .next:
+            let ok = executePlaybackScript(spotifyCmd: "next track", musicCmd: "next track", launchSpotifyIfClosed: false)
+            scheduleImmediateRefresh()
+            return (ok, ok ? "Siguiente pista" : "No hay reproductor activo")
+
+        case .previous:
+            let ok = executePlaybackScript(spotifyCmd: "previous track", musicCmd: "previous track", launchSpotifyIfClosed: false)
+            scheduleImmediateRefresh()
+            return (ok, ok ? "Pista anterior" : "No hay reproductor activo")
+        }
+    }
+
+    // MARK: - Distributed Notification Observers (Zero-Polling Track Changes)
+
+    private func registerDistributedNotificationObservers() {
+        guard distributedObservers.isEmpty else { return }
+        let dnc = DistributedNotificationCenter.default()
+
+        let spotifyToken = dnc.addObserver(
+            forName: NSNotification.Name("com.spotify.client.PlaybackStateChanged"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.isActive else { return }
+                self.pollMediaState(forceIncludeArtwork: false)
+                self.updateProgressTimer()
+            }
+        }
+
+        let musicToken = dnc.addObserver(
+            forName: NSNotification.Name("com.apple.Music.playerInfo"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.isActive else { return }
+                self.pollMediaState(forceIncludeArtwork: false)
+                self.updateProgressTimer()
+            }
+        }
+
+        distributedObservers = [spotifyToken, musicToken]
+    }
+
+    private func updateProgressTimer() {
+        progressSyncTimer?.invalidate()
+        progressSyncTimer = nil
+        // Only run periodic progress resync (every 5s) when actively playing and a consumer is listening;
+        // Android interpolates the progress bar smoothly at 1s intervals between syncs.
+        guard isActive && lastFullState.isPlaying else { return }
+        progressSyncTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.pollMediaState(forceIncludeArtwork: false)
             }
         }
     }
 
-    // MARK: - Polling
+    private func scheduleImmediateRefresh() {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            guard let self else { return }
+            self.pollMediaState(forceIncludeArtwork: false)
+            self.updateProgressTimer()
+        }
+    }
 
-    private func pollSpotify(forceEmit: Bool = false) {
-        let script = """
-        if application "Spotify" is running then
-            tell application "Spotify"
-                try
-                    set pState to player state as string
-                    if pState is "stopped" then
-                        return "STOPPED"
-                    end if
-                    set tName to name of current track
-                    set tArtist to artist of current track
-                    set tAlbum to album of current track
-                    set tDuration to duration of current track
-                    set tPos to player position
-                    set tArt to artwork url of current track
-                    return pState & "|||" & tName & "|||" & tArtist & "|||" & tAlbum & "|||" & (tDuration as string) & "|||" & (tPos as string) & "|||" & tArt
-                on error
-                    return "STOPPED"
-                end try
-            end tell
-        else
-            return "NOT_RUNNING"
-        end if
-        """
+    // MARK: - Structured Descriptor Polling (Immune to Delimiter Collisions)
 
-        guard let output = runAppleScript(script) else { return }
+    private func pollMediaState(forceIncludeArtwork: Bool) {
+        let parsed = readPlayerDescriptor(spotifyPollScript) ?? readPlayerDescriptor(appleMusicPollScript)
 
-        if output == "NOT_RUNNING" || output == "STOPPED" {
-            let idle = MediaStatePayload.idle
-            if forceEmit || lastEmittedState != idle {
-                lastEmittedState = idle
-                onStateUpdate(idle)
+        guard let parsed else {
+            if lastFullState != .idle {
+                lastFullState = .idle
+                lastBroadcastArtworkId = nil
+                onStateUpdate(.idle)
+                updateProgressTimer()
             }
             return
         }
 
-        let parts = output.components(separatedBy: "|||")
-        guard parts.count >= 7 else { return }
-
-        let isPlaying = parts[0].lowercased() == "playing"
-        let track = parts[1]
-        let artist = parts[2]
-        let album = parts[3]
-        // Spotify returns duration in milliseconds and player position in seconds
-        let durationMs = Int64(Double(parts[4].replacingOccurrences(of: ",", with: ".")) ?? 0)
-        let positionSec = Double(parts[5].replacingOccurrences(of: ",", with: ".")) ?? 0
-        let progressMs = Int64(positionSec * 1000.0)
-        let artworkURL = parts[6]
-
+        let artworkURL = parsed.artworkURL
         if artworkURL != cachedArtworkURL {
             cachedArtworkURL = artworkURL
             cachedArtworkBase64 = nil
+            cachedArtworkId = artworkURL.isEmpty ? nil : Self.artworkIdentifier(for: artworkURL)
             if !artworkURL.isEmpty {
-                fetchArtworkAsync(urlString: artworkURL)
+                fetchArtworkAsync(urlString: artworkURL, expectedId: cachedArtworkId)
             }
         }
 
-        let state = MediaStatePayload(
+        let fullState = MediaStatePayload(
+            isPlaying: parsed.isPlaying,
+            track: parsed.track,
+            artist: parsed.artist,
+            album: parsed.album,
+            durationMs: max(0, parsed.durationMs),
+            progressMs: max(0, parsed.progressMs),
+            artworkId: cachedArtworkId,
+            artworkBase64: cachedArtworkBase64
+        )
+
+        let prev = lastFullState
+        let metadataChanged =
+            prev.isPlaying != fullState.isPlaying ||
+            prev.track != fullState.track ||
+            prev.artist != fullState.artist ||
+            prev.album != fullState.album ||
+            prev.artworkId != fullState.artworkId ||
+            abs(prev.progressMs - fullState.progressMs) >= 1500
+
+        let newlyResolvedArtwork = (cachedArtworkBase64 != nil) && (lastBroadcastArtworkId != cachedArtworkId)
+
+        guard forceIncludeArtwork || metadataChanged || newlyResolvedArtwork else {
+            return
+        }
+
+        lastFullState = fullState
+
+        let outbound: MediaStatePayload
+        if forceIncludeArtwork || newlyResolvedArtwork {
+            if cachedArtworkBase64 != nil {
+                lastBroadcastArtworkId = cachedArtworkId
+            }
+            outbound = fullState
+        } else {
+            // Omit redundant ~25KB Base64 JPEG when clients already hold `artworkId`
+            outbound = fullState.withoutInlineArtwork()
+        }
+
+        onStateUpdate(outbound)
+    }
+
+    private struct RawTrackInfo {
+        let isPlaying: Bool
+        let track: String
+        let artist: String
+        let album: String
+        let durationMs: Int64
+        let progressMs: Int64
+        let artworkURL: String
+    }
+
+    private func readPlayerDescriptor(_ script: NSAppleScript?) -> RawTrackInfo? {
+        guard let script else { return nil }
+        var errorDict: NSDictionary?
+        let desc = script.executeAndReturnError(&errorDict)
+        guard errorDict == nil, desc.numberOfItems >= 1 else { return nil }
+
+        let status = desc.atIndex(1)?.stringValue ?? "NOT_RUNNING"
+        if status == "NOT_RUNNING" || status == "STOPPED" || desc.numberOfItems < 7 {
+            return nil
+        }
+
+        let isPlaying = status.lowercased() == "playing"
+        let track = desc.atIndex(2)?.stringValue ?? ""
+        let artist = desc.atIndex(3)?.stringValue ?? ""
+        let album = desc.atIndex(4)?.stringValue ?? ""
+        let durationMs = Int64(desc.atIndex(5)?.doubleValue ?? 0.0)
+        let posSeconds = desc.atIndex(6)?.doubleValue ?? 0.0
+        let artworkURL = desc.atIndex(7)?.stringValue ?? ""
+
+        return RawTrackInfo(
             isPlaying: isPlaying,
             track: track,
             artist: artist,
             album: album,
-            durationMs: max(0, durationMs),
-            progressMs: max(0, progressMs),
-            artworkBase64: cachedArtworkBase64
+            durationMs: durationMs,
+            progressMs: Int64(posSeconds * 1000.0),
+            artworkURL: artworkURL
         )
-
-        let changedSignificantly: Bool
-        if let prev = lastEmittedState {
-            changedSignificantly =
-                prev.isPlaying != state.isPlaying ||
-                prev.track != state.track ||
-                prev.artist != state.artist ||
-                prev.artworkBase64 != state.artworkBase64 ||
-                abs(prev.progressMs - state.progressMs) >= 1000
-        } else {
-            changedSignificantly = true
-        }
-
-        if forceEmit || changedSignificantly {
-            lastEmittedState = state
-            onStateUpdate(state)
-        }
     }
 
-    private func fetchArtworkAsync(urlString: String) {
+    private func executePlaybackScript(spotifyCmd: String, musicCmd: String, launchSpotifyIfClosed: Bool) -> Bool {
+        let spotifyRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.spotify.client").isEmpty
+        let musicRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Music").isEmpty
+
+        let source: String
+        if spotifyRunning {
+            source = "tell application \"Spotify\" to \(spotifyCmd)"
+        } else if musicRunning {
+            source = "tell application \"Music\" to \(musicCmd)"
+        } else if launchSpotifyIfClosed {
+            source = "tell application \"Spotify\" to activate"
+        } else {
+            return false
+        }
+
+        var errorDict: NSDictionary?
+        _ = NSAppleScript(source: source)?.executeAndReturnError(&errorDict)
+        return errorDict == nil
+    }
+
+    private func fetchArtworkAsync(urlString: String, expectedId: String?) {
         guard let url = URL(string: urlString) else { return }
-        let task = URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-            guard let self, let data, let resized = Self.resizeToJPEGBase64(data: data, maxDimension: 240) else {
+        Task.detached(priority: .utility) { [weak self] in
+            guard let (data, response) = try? await URLSession.shared.data(from: url),
+                  let http = response as? HTTPURLResponse,
+                  (200...299).contains(http.statusCode),
+                  data.count <= 4 * 1024 * 1024,
+                  let resized = Self.resizeToJPEGBase64(data: data, maxDimension: 240) else {
                 return
             }
-            self.queue.async {
-                guard self.cachedArtworkURL == urlString else { return }
+
+            await MainActor.run {
+                guard let self, self.cachedArtworkURL == urlString else { return }
                 self.cachedArtworkBase64 = resized
-                if let current = self.lastEmittedState {
-                    let updated = MediaStatePayload(
-                        isPlaying: current.isPlaying,
-                        track: current.track,
-                        artist: current.artist,
-                        album: current.album,
-                        durationMs: current.durationMs,
-                        progressMs: current.progressMs,
-                        artworkBase64: resized
-                    )
-                    self.lastEmittedState = updated
-                    self.onStateUpdate(updated)
-                }
-            }
-        }
-        task.resume()
-    }
-
-    // MARK: - Command Execution
-
-    private func runCommandSync(_ command: MediaCommandType) -> (Bool, String) {
-        switch command {
-        case .playPause:
-            let ok = runAppleScript("""
-            if application "Spotify" is running then
-                tell application "Spotify" to playpause
-                return "OK"
-            else
-                tell application "Spotify" to activate
-                return "OPENED"
-            end if
-            """) != nil
-            return (ok, ok ? "Spotify Play/Pause" : "Error controlando Spotify")
-
-        case .next:
-            let ok = runAppleScript("""
-            if application "Spotify" is running then
-                tell application "Spotify" to next track
-                return "OK"
-            end if
-            return "NOT_RUNNING"
-            """) == "OK"
-            return (ok, ok ? "Siguiente pista" : "Spotify no está en ejecución")
-
-        case .previous:
-            let ok = runAppleScript("""
-            if application "Spotify" is running then
-                tell application "Spotify" to previous track
-                return "OK"
-            end if
-            return "NOT_RUNNING"
-            """) == "OK"
-            return (ok, ok ? "Pista anterior" : "Spotify no está en ejecución")
-
-        case .volUp:
-            let out = runAppleScript("""
-            set curVol to output volume of (get volume settings)
-            set newVol to curVol + 6
-            if newVol > 100 then set newVol to 100
-            set volume output volume newVol
-            return newVol as string
-            """)
-            return (out != nil, out.map { "Volumen: \($0)%" } ?? "Error ajustando volumen")
-
-        case .volDown:
-            let out = runAppleScript("""
-            set curVol to output volume of (get volume settings)
-            set newVol to curVol - 6
-            if newVol < 0 then set newVol to 0
-            set volume output volume newVol
-            return newVol as string
-            """)
-            return (out != nil, out.map { "Volumen: \($0)%" } ?? "Error ajustando volumen")
-
-        case .muteMic:
-            let currentStr = runAppleScript("return (input volume of (get volume settings)) as string")
-            let currentInput = Int(currentStr ?? "0") ?? 0
-            if currentInput > 0 {
-                savedMicVolume = currentInput
-                let ok = runAppleScript("set volume input volume 0\nreturn \"OK\"") != nil
-                return (ok, "Micrófono silenciado")
-            } else {
-                let restore = max(25, savedMicVolume)
-                let ok = runAppleScript("set volume input volume \(restore)\nreturn \"OK\"") != nil
-                return (ok, "Micrófono activado (\(restore)%)")
+                self.lastBroadcastArtworkId = expectedId
+                let updated = MediaStatePayload(
+                    isPlaying: self.lastFullState.isPlaying,
+                    track: self.lastFullState.track,
+                    artist: self.lastFullState.artist,
+                    album: self.lastFullState.album,
+                    durationMs: self.lastFullState.durationMs,
+                    progressMs: self.lastFullState.progressMs,
+                    artworkId: expectedId,
+                    artworkBase64: resized
+                )
+                self.lastFullState = updated
+                self.onStateUpdate(updated)
             }
         }
     }
 
-    private func runAppleScript(_ source: String) -> String? {
-        var errorDict: NSDictionary?
+    private static func compile(_ source: String) -> NSAppleScript? {
         guard let script = NSAppleScript(source: source) else { return nil }
-        let descriptor = script.executeAndReturnError(&errorDict)
-        if errorDict != nil {
-            return nil
-        }
-        return descriptor.stringValue
+        var err: NSDictionary?
+        script.compileAndReturnError(&err)
+        return err == nil ? script : nil
     }
 
-    private static func resizeToJPEGBase64(data: Data, maxDimension: CGFloat) -> String? {
+    private static func artworkIdentifier(for url: String) -> String {
+        let digest = SHA256.hash(data: Data(url.utf8))
+        return "art_" + digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    nonisolated private static func resizeToJPEGBase64(data: Data, maxDimension: CGFloat) -> String? {
         guard let image = NSImage(data: data) else { return nil }
-        let targetSize = NSSize(width: maxDimension, height: maxDimension)
+        let px = Int(maxDimension)
         guard let bitmap = NSBitmapImageRep(
             bitmapDataPlanes: nil,
-            pixelsWide: Int(maxDimension),
-            pixelsHigh: Int(maxDimension),
+            pixelsWide: px,
+            pixelsHigh: px,
             bitsPerSample: 8,
             samplesPerPixel: 4,
             hasAlpha: true,
@@ -274,6 +389,7 @@ final class SpotifyService: @unchecked Sendable {
             bitsPerPixel: 0
         ) else { return nil }
 
+        let targetSize = NSSize(width: maxDimension, height: maxDimension)
         bitmap.size = targetSize
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)

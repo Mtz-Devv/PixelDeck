@@ -1,8 +1,11 @@
 package dev.pixeldeck.client.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,13 +27,17 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,8 +61,10 @@ import dev.pixeldeck.client.ui.theme.OledColors
 import dev.pixeldeck.client.ui.theme.parseHexColor
 import dev.pixeldeck.client.ui.theme.rememberDecodedBase64Bitmap
 import dev.pixeldeck.client.ui.theme.sfSymbolToVectorFallback
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.launch
 
 @Composable
 fun StreamDeckScreen(
@@ -64,14 +73,30 @@ fun StreamDeckScreen(
     onTriggerButton: (DeckButton) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // Track active confirmation flashes: buttonId -> success (true=green/accent flash, false=red flash)
+    // Non-blocking concurrent flash map so rapid multi-taps flash immediately without sequential queueing
     val flashMap = remember { mutableStateMapOf<String, Boolean>() }
+    var lastErrorBanner by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(actionAcks) {
+        val flashJobs = HashMap<String, Job>()
+        var errorBannerJob: Job? = null
+
         actionAcks.collect { ack ->
-            flashMap[ack.buttonId] = ack.success
-            delay(480L)
-            flashMap.remove(ack.buttonId)
+            flashJobs[ack.buttonId]?.cancel()
+            flashJobs[ack.buttonId] = launch {
+                flashMap[ack.buttonId] = ack.success
+                delay(460L)
+                flashMap.remove(ack.buttonId)
+            }
+
+            if (!ack.success) {
+                errorBannerJob?.cancel()
+                errorBannerJob = launch {
+                    lastErrorBanner = ack.message?.takeIf { it.isNotBlank() } ?: "Error ejecutando acción en Mac"
+                    delay(3_200L)
+                    lastErrorBanner = null
+                }
+            }
         }
     }
 
@@ -100,58 +125,99 @@ fun StreamDeckScreen(
 
     val pagerState = rememberPagerState(pageCount = { pages.size })
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(top = 12.dp, bottom = 12.dp, end = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        // Page Header + Indicator Dots
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val activePageName = pages.getOrNull(pagerState.currentPage)?.name ?: "Deck"
-            Text(
-                text = activePageName,
-                color = OledColors.TextPrimary,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold
-            )
+    // Safely clamp currentPage if pages are deleted remotely in the macOS Deck Editor
+    LaunchedEffect(pages.size) {
+        if (pagerState.currentPage >= pages.size) {
+            pagerState.scrollToPage((pages.size - 1).coerceAtLeast(0))
+        }
+    }
 
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = 10.dp, bottom = 10.dp, end = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                repeat(pages.size) { index ->
-                    val isCurrent = index == pagerState.currentPage
-                    Box(
-                        modifier = Modifier
-                            .height(6.dp)
-                            .size(width = if (isCurrent) 20.dp else 6.dp, height = 6.dp)
-                            .clip(CircleShape)
-                            .background(if (isCurrent) OledColors.IosBlue else OledColors.TextTertiary.copy(alpha = 0.45f))
-                    )
+                val safeIdx = pagerState.currentPage.coerceIn(0, pages.lastIndex)
+                val activePageName = pages.getOrNull(safeIdx)?.name ?: "Deck"
+                Text(
+                    text = activePageName,
+                    color = OledColors.TextPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    repeat(pages.size) { index ->
+                        val isCurrent = index == safeIdx
+                        Box(
+                            modifier = Modifier
+                                .height(6.dp)
+                                .size(width = if (isCurrent) 20.dp else 6.dp, height = 6.dp)
+                                .clip(CircleShape)
+                                .background(if (isCurrent) OledColors.IosBlue else OledColors.TextTertiary.copy(alpha = 0.45f))
+                        )
+                    }
                 }
+            }
+
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                pageSpacing = 16.dp
+            ) { pageIndex ->
+                val page = pages.getOrNull(pageIndex) ?: return@HorizontalPager
+                DeckPageGrid(
+                    page = page,
+                    flashMap = flashMap,
+                    onTriggerButton = onTriggerButton
+                )
             }
         }
 
-        // Paginable 5x3 Stream Deck Grid
-        HorizontalPager(
-            state = pagerState,
+        AnimatedVisibility(
+            visible = lastErrorBanner != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
             modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            pageSpacing = 16.dp
-        ) { pageIndex ->
-            DeckPageGrid(
-                page = pages[pageIndex],
-                flashMap = flashMap,
-                onTriggerButton = onTriggerButton
-            )
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 14.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xEE220B0B))
+                    .border(1.dp, OledColors.IosRed.copy(alpha = 0.75f), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ErrorOutline,
+                    contentDescription = null,
+                    tint = OledColors.IosRed,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = lastErrorBanner.orEmpty(),
+                    color = OledColors.TextPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
         }
     }
 }

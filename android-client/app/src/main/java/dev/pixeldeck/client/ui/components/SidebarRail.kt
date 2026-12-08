@@ -57,6 +57,7 @@ fun SidebarRail(
 ) {
     val haptic = LocalHapticFeedback.current
     val isNightMode = selectedTab == DeckTab.NIGHT_MODE
+    val isConnected = connectionState is ConnectionUiState.Connected
 
     val wifiColor by animateColorAsState(
         targetValue = when (connectionState) {
@@ -67,16 +68,23 @@ fun SidebarRail(
         label = "wifiColor"
     )
 
-    val pulseTransition = rememberInfiniteTransition(label = "wifiPulse")
-    val pulseAlpha by pulseTransition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseAlpha"
-    )
+    // Only run the 60fps infinite pulse transition while actively searching/connecting outside Night Mode;
+    // when Connected or in Night Mode, Compose stays completely idle with 0 frame wakeups.
+    val pulseAlpha = if (!isConnected && !isNightMode) {
+        val pulseTransition = rememberInfiniteTransition(label = "wifiPulse")
+        val animated by pulseTransition.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1200),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "pulseAlpha"
+        )
+        animated
+    } else {
+        1.0f
+    }
 
     val wifiIcon = when (connectionState) {
         is ConnectionUiState.Connected -> Icons.Rounded.Wifi
@@ -93,7 +101,6 @@ fun SidebarRail(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // Top Wi-Fi Connection Indicator (green when connected)
         Box(
             modifier = Modifier
                 .size(44.dp)
@@ -117,15 +124,14 @@ fun SidebarRail(
                 contentDescription = "Estado Wi-Fi",
                 tint = if (isNightMode) {
                     wifiColor.copy(alpha = 0.25f)
-                } else if (connectionState is ConnectionUiState.Connected) {
+                } else if (isConnected) {
                     OledColors.IosGreen
                 } else {
                     wifiColor.copy(alpha = pulseAlpha)
                 },
                 modifier = Modifier.size(21.dp)
             )
-            // Small live status dot
-            if (!isNightMode && connectionState is ConnectionUiState.Connected) {
+            if (!isNightMode && isConnected) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -138,7 +144,6 @@ fun SidebarRail(
             }
         }
 
-        // Center Navigation Buttons
         Column(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
