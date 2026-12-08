@@ -1,0 +1,41 @@
+# OS & Editors
+.DS_Store
+.AppleDouble
+.LSOverride
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+*.iml
+
+# Swift / macOS / Xcode
+macos-agent/.build/
+macos-agent/.swiftpm/
+macos-agent/Package.resolved
+macos-agent/DerivedData/
+macos-agent/*.xcodeproj/xcuserdata/
+macos-agent/*.xcworkspace/xcuserdata/
+*.dSYM.zip
+*.dSYM
+*.app/
+
+# Android / Gradle / Kotlin
+android-client/.gradle/
+android-client/build/
+android-client/app/build/
+android-client/local.properties
+android-client/captures/
+android-client/.cxx/
+android-client/*.apk
+android-client/*.aab
+android-client/*.ap_
+android-client/*.dex
+android-client/*.keystore
+android-client/*.jks
+android-client/.kotlin/
+
+# Runtime / Local Secrets
+*.log
+tokens.json
+auth.json
