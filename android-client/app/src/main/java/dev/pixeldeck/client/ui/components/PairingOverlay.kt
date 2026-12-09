@@ -270,19 +270,19 @@ fun PairingOverlay(
                 listOf("DEL", "0", "OK")
             )
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 rows.forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         row.forEach { key ->
                             val isOk = key == "OK"
                             val isDel = key == "DEL"
                             Box(
                                 modifier = Modifier
-                                    .size(54.dp)
+                                    .size(64.dp)
                                     .clip(CircleShape)
                                     .background(
                                         if (isOk && pinDigits.length == PIN_LENGTH) OledColors.TextPrimary
-                                        else Color.Transparent
+                                        else OledColors.GlassSurface
                                     )
                                     .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -304,14 +304,14 @@ fun PairingOverlay(
                                 contentAlignment = Alignment.Center
                             ) {
                                 when {
-                                    isDel -> Icon(Icons.AutoMirrored.Rounded.Backspace, contentDescription = "Borrar", tint = OledColors.TextSecondary, modifier = Modifier.size(18.dp))
+                                    isDel -> Icon(Icons.AutoMirrored.Rounded.Backspace, contentDescription = "Borrar", tint = OledColors.TextSecondary, modifier = Modifier.size(22.dp))
                                     isOk -> Icon(
                                         Icons.Rounded.Check,
                                         contentDescription = "Enviar",
                                         tint = if (pinDigits.length == PIN_LENGTH) Color.Black else OledColors.TextTertiary,
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(24.dp)
                                     )
-                                    else -> Text(key, color = OledColors.TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Light, textAlign = TextAlign.Center)
+                                    else -> Text(key, color = OledColors.TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Light, textAlign = TextAlign.Center)
                                 }
                             }
                         }

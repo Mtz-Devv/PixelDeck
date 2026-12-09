@@ -66,9 +66,9 @@ fun SidebarRail(
         Column(
             modifier = Modifier
                 .fillMaxHeight()
-                .width(52.dp)
+                .width(66.dp)
                 .background(OledColors.PureBlack)
-                .padding(vertical = 20.dp),
+                .padding(vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
@@ -82,7 +82,7 @@ fun SidebarRail(
             )
 
             Column(
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 MinimalNavItem(
@@ -160,8 +160,8 @@ fun BottomNavBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp)
-                .padding(horizontal = 24.dp),
+                .height(68.dp)
+                .padding(horizontal = 20.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -175,7 +175,7 @@ fun BottomNavBar(
             )
 
             Row(
-                horizontalArrangement = Arrangement.spacedBy(28.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 MinimalNavItem(
@@ -251,13 +251,13 @@ private fun MinimalConnectionDot(
     val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
-            .size(36.dp)
+            .size(48.dp)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Box(
             modifier = Modifier
-                .size(8.dp)
+                .size(10.dp)
                 .clip(CircleShape)
                 .background(
                     if (isNightMode) dotColor.copy(alpha = 0.22f)
@@ -288,7 +288,7 @@ private fun MinimalNavItem(
     if (verticalIndicator) {
         Row(
             modifier = Modifier
-                .size(40.dp)
+                .size(52.dp)
                 .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
@@ -297,13 +297,13 @@ private fun MinimalNavItem(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = tint,
-                modifier = Modifier.size(21.dp)
+                modifier = Modifier.size(26.dp)
             )
             if (selected) {
                 Spacer(modifier = Modifier.width(4.dp))
                 Box(
                     modifier = Modifier
-                        .size(3.5.dp)
+                        .size(4.dp)
                         .clip(CircleShape)
                         .background(if (dimmedForNight) OledColors.NightRed.copy(alpha = 0.6f) else OledColors.TextPrimary)
                 )
@@ -312,7 +312,7 @@ private fun MinimalNavItem(
     } else {
         Column(
             modifier = Modifier
-                .size(40.dp)
+                .size(52.dp)
                 .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
@@ -321,12 +321,12 @@ private fun MinimalNavItem(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = tint,
-                modifier = Modifier.size(21.dp)
+                modifier = Modifier.size(26.dp)
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(5.dp))
             Box(
                 modifier = Modifier
-                    .size(3.5.dp)
+                    .size(4.dp)
                     .clip(CircleShape)
                     .background(
                         when {

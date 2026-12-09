@@ -140,8 +140,8 @@ fun StreamDeckScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 12.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -246,14 +246,14 @@ private fun DeckPageGrid(
 
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         for (row in 0 until rowCount) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 for (col in 0 until colCount) {
                     val slotIndex = row * colCount + col
@@ -361,15 +361,15 @@ private fun StreamDeckTile(
                             bitmap = decodedIcon!!,
                             contentDescription = button.label,
                             modifier = Modifier
-                                .size(32.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(10.dp))
                         )
                     } else {
                         Icon(
                             imageVector = sfSymbolToVectorFallback(button.iconName),
                             contentDescription = button.label,
                             tint = OledColors.TextPrimary,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(34.dp)
                         )
                     }
                 }
@@ -380,30 +380,30 @@ private fun StreamDeckTile(
                             bitmap = decodedIcon!!,
                             contentDescription = button.label,
                             colorFilter = ColorFilter.tint(iconTint),
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(36.dp)
                         )
                     } else {
                         Icon(
                             imageVector = sfSymbolToVectorFallback(button.iconName),
                             contentDescription = button.label,
                             tint = iconTint,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(34.dp)
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(7.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             Text(
                 text = button.label,
                 color = OledColors.TextSecondary,
-                fontSize = 11.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Normal,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
-                lineHeight = 13.sp
+                lineHeight = 15.sp
             )
         }
     }

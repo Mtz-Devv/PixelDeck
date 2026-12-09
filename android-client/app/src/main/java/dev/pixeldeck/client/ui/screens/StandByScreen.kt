@@ -580,15 +580,15 @@ private fun QuickDeckActionsRow(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .height(66.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .height(82.dp)
+                    .clip(RoundedCornerShape(16.dp))
                     .background(Color(0xFF070709))
-                    .border(0.5.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(14.dp))
+                    .border(0.5.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
                     .clickable {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         onTrigger(btn)
                     }
-                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                    .padding(horizontal = 6.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
@@ -599,15 +599,15 @@ private fun QuickDeckActionsRow(
                                 bitmap = decodedIcon!!,
                                 contentDescription = btn.label,
                                 modifier = Modifier
-                                    .size(22.dp)
-                                    .clip(RoundedCornerShape(5.dp))
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(6.dp))
                             )
                         } else {
                             Icon(
                                 imageVector = sfSymbolToVectorFallback(btn.iconName),
                                 contentDescription = btn.label,
                                 tint = accent,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(26.dp)
                             )
                         }
                     }
@@ -617,23 +617,23 @@ private fun QuickDeckActionsRow(
                                 bitmap = decodedIcon!!,
                                 contentDescription = btn.label,
                                 colorFilter = ColorFilter.tint(accent),
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(26.dp)
                             )
                         } else {
                             Icon(
                                 imageVector = sfSymbolToVectorFallback(btn.iconName),
                                 contentDescription = btn.label,
                                 tint = accent,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(26.dp)
                             )
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(5.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = btn.label,
                     color = OledColors.TextSecondary,
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -893,7 +893,7 @@ private fun MinimalMediaSection(
                 )
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(if (isMicMuted) OledColors.IosRed.copy(alpha = 0.22f) else Color.Transparent)
                         .clickable {
@@ -906,7 +906,7 @@ private fun MinimalMediaSection(
                         imageVector = if (isMicMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
                         contentDescription = if (isMicMuted) "Activar micrófono" else "Silenciar micrófono",
                         tint = if (isMicMuted) OledColors.IosRed else OledColors.TextSecondary,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                 }
             }
@@ -925,7 +925,7 @@ private fun MinimalMediaSection(
                 )
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(52.dp)
                         .clip(CircleShape)
                         .background(OledColors.TextPrimary)
                         .clickable {
@@ -938,7 +938,7 @@ private fun MinimalMediaSection(
                         imageVector = if (mediaState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = "Play/Pause",
                         tint = Color.Black,
-                        modifier = Modifier.size(21.dp)
+                        modifier = Modifier.size(26.dp)
                     )
                 }
                 BorderlessIconAction(
@@ -964,7 +964,7 @@ private fun BorderlessIconAction(
     val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
-            .size(36.dp)
+            .size(48.dp)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -972,7 +972,7 @@ private fun BorderlessIconAction(
             imageVector = icon,
             contentDescription = description,
             tint = tint,
-            modifier = Modifier.size(19.dp)
+            modifier = Modifier.size(24.dp)
         )
     }
 }
@@ -1021,25 +1021,26 @@ private fun MinimalNotificationsSection(
             if (notifications.isNotEmpty()) {
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(OledColors.GlassSurface)
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             onClearAll()
                         }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteSweep,
                         contentDescription = "Borrar todas las notificaciones",
                         tint = OledColors.TextSecondary,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Text(
                         text = "Borrar todo",
                         color = OledColors.TextSecondary,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
                     )
                 }
@@ -1159,7 +1160,7 @@ private fun MinimalNotificationRow(
         val interactionSource = remember { MutableInteractionSource() }
         Box(
             modifier = Modifier
-                .size(28.dp)
+                .size(44.dp)
                 .clickable(interactionSource = interactionSource, indication = null, onClick = onDismiss),
             contentAlignment = Alignment.Center
         ) {
@@ -1167,7 +1168,7 @@ private fun MinimalNotificationRow(
                 imageVector = Icons.Rounded.Close,
                 contentDescription = "Descartar",
                 tint = OledColors.TextTertiary,
-                modifier = Modifier.size(14.dp)
+                modifier = Modifier.size(18.dp)
             )
         }
     }
