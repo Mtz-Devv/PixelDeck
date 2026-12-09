@@ -125,7 +125,7 @@ fun StandByScreen(
         Column(
             modifier = modifier
                 .fillMaxSize()
-                .padding(horizontal = 22.dp, vertical = 18.dp),
+                .padding(start = 22.dp, end = 22.dp, top = 52.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             FramelessClockWeatherHero(
