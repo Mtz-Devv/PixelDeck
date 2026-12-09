@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import IOKit
+import IOKit.ps
 
 /// Reads real macOS Apple Silicon CPU, RAM, thermal, and audio telemetry with demand-driven sleep when no consumers are active.
 final class SystemTelemetryService: @unchecked Sendable {
@@ -87,6 +88,7 @@ final class SystemTelemetryService: @unchecked Sendable {
         let (ramUsed, ramTotal) = readMemoryGB()
         let temp = thermalReader.readTemperatureCelsius(cpuFallbackLoad: cpu)
         let audio = audioService.readSnapshot()
+        let (batteryPct, charging) = readBatteryStatus()
 
         return SystemMetricsPayload(
             cpuPercent: (cpu * 10.0).rounded() / 10.0,
@@ -94,8 +96,30 @@ final class SystemTelemetryService: @unchecked Sendable {
             ramTotalGb: (ramTotal * 100.0).rounded() / 100.0,
             tempCelsius: (temp * 10.0).rounded() / 10.0,
             outputVolume: audio.outputVolume,
-            isMicMuted: audio.isMicMuted
+            isMicMuted: audio.isMicMuted,
+            batteryPercent: batteryPct,
+            isCharging: charging
         )
+    }
+
+    private func readBatteryStatus() -> (percent: Int?, isCharging: Bool?) {
+        guard let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let list = IOPSCopyPowerSourcesList(snapshot)?.takeRetainedValue() as? [CFTypeRef] else {
+            return (nil, nil)
+        }
+        for source in list {
+            guard let desc = IOPSGetPowerSourceDescription(snapshot, source)?.takeUnretainedValue() as? [String: Any],
+                  let current = desc[kIOPSCurrentCapacityKey as String] as? Int,
+                  let maxCap = desc[kIOPSMaxCapacityKey as String] as? Int,
+                  maxCap > 0 else {
+                continue
+            }
+            let pct = min(100, max(0, Int((Double(current) / Double(maxCap) * 100.0).rounded())))
+            let isCharging = (desc[kIOPSIsChargingKey as String] as? Bool)
+                ?? ((desc[kIOPSPowerSourceStateKey as String] as? String) == (kIOPSACPowerValue as String))
+            return (pct, isCharging)
+        }
+        return (nil, nil)
     }
 
     // MARK: - CPU via host_statistics64 (HOST_CPU_LOAD_INFO)

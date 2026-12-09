@@ -119,7 +119,9 @@ data class SystemMetricsPayload(
     val ramTotalGb: Double = 16.0,
     val tempCelsius: Double = 0.0,
     val outputVolume: Int = 50,
-    val isMicMuted: Boolean = false
+    val isMicMuted: Boolean = false,
+    val batteryPercent: Int? = null,
+    val isCharging: Boolean? = null
 )
 
 @Serializable

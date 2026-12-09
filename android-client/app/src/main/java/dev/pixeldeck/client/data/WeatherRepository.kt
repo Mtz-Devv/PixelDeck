@@ -15,6 +15,12 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
+data class HourlyWeatherPoint(
+    val hourLabel: String,
+    val tempC: Double,
+    val weatherCode: Int
+)
+
 data class WeatherUiState(
     val temperatureC: Double? = null,
     val highC: Double? = null,
@@ -23,13 +29,15 @@ data class WeatherUiState(
     val conditionText: String = "Cargando clima...",
     val locationLabel: String = "Local",
     val isDay: Boolean = true,
-    val isLoaded: Boolean = false
+    val isLoaded: Boolean = false,
+    val hourly: List<HourlyWeatherPoint> = emptyList()
 )
 
 @Serializable
 private data class OpenMeteoResponse(
     val current: OpenMeteoCurrent? = null,
-    val daily: OpenMeteoDaily? = null
+    val daily: OpenMeteoDaily? = null,
+    val hourly: OpenMeteoHourly? = null
 )
 
 @Serializable
@@ -43,6 +51,13 @@ private data class OpenMeteoCurrent(
 private data class OpenMeteoDaily(
     @SerialName("temperature_2m_max") val maxTemps: List<Double> = emptyList(),
     @SerialName("temperature_2m_min") val minTemps: List<Double> = emptyList()
+)
+
+@Serializable
+private data class OpenMeteoHourly(
+    val time: List<String> = emptyList(),
+    @SerialName("temperature_2m") val temperatures: List<Double> = emptyList(),
+    @SerialName("weather_code") val weatherCodes: List<Int> = emptyList()
 )
 
 @Serializable
@@ -67,6 +82,8 @@ class WeatherRepository(private val context: Context) {
                 "?latitude=$lat&longitude=$lon" +
                 "&current=temperature_2m,weather_code,is_day" +
                 "&daily=temperature_2m_max,temperature_2m_min" +
+                "&hourly=temperature_2m,weather_code" +
+                "&forecast_hours=5" +
                 "&timezone=auto&forecast_days=1"
 
             val request = Request.Builder().url(url).get().build()
@@ -83,6 +100,8 @@ class WeatherRepository(private val context: Context) {
                     return@withContext WeatherUiState(conditionText = "Sin datos")
                 }
 
+                val hourlyPoints = parseHourlyForecast(parsed.hourly)
+
                 WeatherUiState(
                     temperatureC = current.temperature2m,
                     highC = daily?.maxTemps?.firstOrNull(),
@@ -91,12 +110,36 @@ class WeatherRepository(private val context: Context) {
                     conditionText = wmoCodeToSpanish(current.weatherCode),
                     locationLabel = city,
                     isDay = current.isDay == 1,
-                    isLoaded = true
+                    isLoaded = true,
+                    hourly = hourlyPoints
                 )
             }
         } catch (_: Exception) {
             WeatherUiState(conditionText = "Sin conexión al clima")
         }
+    }
+
+    private fun parseHourlyForecast(hourly: OpenMeteoHourly?): List<HourlyWeatherPoint> {
+        if (hourly == null) return emptyList()
+        val count = minOf(hourly.time.size, hourly.temperatures.size, hourly.weatherCodes.size)
+        if (count <= 1) return emptyList()
+
+        // Skip index 0 (current hour) and take next 4 upcoming hours
+        val result = mutableListOf<HourlyWeatherPoint>()
+        for (i in 1 until minOf(count, 5)) {
+            val rawTime = hourly.time[i] // e.g. "2026-12-09T16:00"
+            val hourPart = rawTime.substringAfter('T', "").take(2)
+            if (hourPart.isNotEmpty()) {
+                result.add(
+                    HourlyWeatherPoint(
+                        hourLabel = "${hourPart}h",
+                        tempC = hourly.temperatures[i],
+                        weatherCode = hourly.weatherCodes[i]
+                    )
+                )
+            }
+        }
+        return result
     }
 
     private fun resolveCoordinates(): Triple<Double, Double, String> {
@@ -105,7 +148,6 @@ class WeatherRepository(private val context: Context) {
             return Triple(deviceLoc.latitude, deviceLoc.longitude, "Ubicación actual")
         }
 
-        // Graceful IP-based geolocation fallback (no API key required)
         try {
             val req = Request.Builder().url("https://get.geojs.io/v1/ip/geo.json").get().build()
             httpClient.newCall(req).execute().use { resp ->

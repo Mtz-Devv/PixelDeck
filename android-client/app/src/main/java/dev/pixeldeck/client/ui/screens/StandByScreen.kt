@@ -1,9 +1,13 @@
 package dev.pixeldeck.client.ui.screens
 
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -17,7 +21,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -26,9 +29,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AcUnit
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.LaptopMac
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.MusicNote
@@ -36,9 +42,12 @@ import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Thunderstorm
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.WbCloudy
 import androidx.compose.material.icons.rounded.WbSunny
@@ -50,28 +59,38 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.pixeldeck.client.data.HourlyWeatherPoint
 import dev.pixeldeck.client.data.WeatherUiState
+import dev.pixeldeck.client.model.DeckButton
+import dev.pixeldeck.client.model.DeckConfigPayload
+import dev.pixeldeck.client.model.DeckIconType
 import dev.pixeldeck.client.model.MacNotificationPayload
 import dev.pixeldeck.client.model.MediaCommandType
 import dev.pixeldeck.client.model.MediaStatePayload
 import dev.pixeldeck.client.model.SystemMetricsPayload
 import dev.pixeldeck.client.ui.theme.OledColors
+import dev.pixeldeck.client.ui.theme.parseHexColor
 import dev.pixeldeck.client.ui.theme.rememberDecodedBase64Bitmap
+import dev.pixeldeck.client.ui.theme.sfSymbolToVectorFallback
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -79,6 +98,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 private val HairlineColor = Color.White.copy(alpha = 0.07f)
+private const val POMODORO_DEFAULT_SECONDS = 25 * 60
 
 @Composable
 fun StandByScreen(
@@ -86,29 +106,52 @@ fun StandByScreen(
     mediaState: MediaStatePayload,
     notifications: List<MacNotificationPayload>,
     weatherState: WeatherUiState,
+    deckConfig: DeckConfigPayload,
     isPortrait: Boolean,
     onMediaCommand: (MediaCommandType) -> Unit,
     onDismissNotification: (String) -> Unit,
     onClearAllNotifications: () -> Unit,
+    onTriggerQuickButton: (DeckButton) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val quickButtons = remember(deckConfig) {
+        deckConfig.pages.firstOrNull()?.buttons
+            ?.sortedBy { it.slotIndex }
+            ?.take(4)
+            .orEmpty()
+    }
+
     if (isPortrait) {
         Column(
             modifier = modifier
                 .fillMaxSize()
-                .padding(horizontal = 22.dp, vertical = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp)
+                .padding(horizontal = 22.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Spacer(modifier = Modifier.weight(0.35f))
-
             FramelessClockWeatherHero(
                 weather = weatherState,
-                isPortrait = true
+                isPortrait = true,
+                showHourly = true
             )
 
             HorizontalDivider(thickness = 0.5.dp, color = HairlineColor)
 
-            MinimalTelemetryStrip(metrics = metrics)
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                BatteryStatusRow(metrics = metrics)
+                MinimalTelemetryStrip(metrics = metrics)
+            }
+
+            if (quickButtons.isNotEmpty()) {
+                HorizontalDivider(thickness = 0.5.dp, color = HairlineColor)
+                QuickDeckActionsRow(
+                    buttons = quickButtons,
+                    onTrigger = onTriggerQuickButton
+                )
+            }
+
+            HorizontalDivider(thickness = 0.5.dp, color = HairlineColor)
+
+            MinimalPomodoroRow()
 
             HorizontalDivider(thickness = 0.5.dp, color = HairlineColor)
 
@@ -116,10 +159,9 @@ fun StandByScreen(
                 mediaState = mediaState,
                 outputVolume = metrics.outputVolume,
                 isMicMuted = metrics.isMicMuted,
+                isPortrait = true,
                 onMediaCommand = onMediaCommand
             )
-
-            Spacer(modifier = Modifier.weight(0.65f))
 
             HorizontalDivider(thickness = 0.5.dp, color = HairlineColor)
 
@@ -140,7 +182,6 @@ fun StandByScreen(
                 .padding(horizontal = 22.dp, vertical = 18.dp),
             horizontalArrangement = Arrangement.spacedBy(24.dp)
         ) {
-            // Left Column: Frameless Clock + Weather & Minimal Media
             Column(
                 modifier = Modifier
                     .weight(1.05f)
@@ -149,7 +190,8 @@ fun StandByScreen(
             ) {
                 FramelessClockWeatherHero(
                     weather = weatherState,
-                    isPortrait = false
+                    isPortrait = false,
+                    showHourly = false
                 )
 
                 HorizontalDivider(thickness = 0.5.dp, color = HairlineColor)
@@ -158,6 +200,7 @@ fun StandByScreen(
                     mediaState = mediaState,
                     outputVolume = metrics.outputVolume,
                     isMicMuted = metrics.isMicMuted,
+                    isPortrait = false,
                     onMediaCommand = onMediaCommand
                 )
             }
@@ -168,13 +211,13 @@ fun StandByScreen(
                 modifier = Modifier.padding(vertical = 4.dp)
             )
 
-            // Right Column: Minimal Telemetry Strip & Clean Notifications Feed
             Column(
                 modifier = Modifier
                     .weight(0.95f)
                     .fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                BatteryStatusRow(metrics = metrics)
                 MinimalTelemetryStrip(metrics = metrics)
 
                 HorizontalDivider(thickness = 0.5.dp, color = HairlineColor)
@@ -194,12 +237,13 @@ fun StandByScreen(
 }
 
 /**
- * Pure black frameless hero clock with quiet inline date & weather — zero boxes, zero borders.
+ * Scaled-up frameless OLED hero clock with date, current weather, and optional 4-hour forecast strip.
  */
 @Composable
 private fun FramelessClockWeatherHero(
     weather: WeatherUiState,
     isPortrait: Boolean,
+    showHourly: Boolean,
     modifier: Modifier = Modifier
 ) {
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -223,7 +267,7 @@ private fun FramelessClockWeatherHero(
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -233,16 +277,16 @@ private fun FramelessClockWeatherHero(
             Text(
                 text = timeStr,
                 color = OledColors.TextPrimary,
-                fontSize = if (isPortrait) 74.sp else 78.sp,
+                fontSize = if (isPortrait) 86.sp else 80.sp,
                 fontWeight = FontWeight.ExtraLight,
-                letterSpacing = (-3).sp,
+                letterSpacing = (-3.5).sp,
                 maxLines = 1
             )
 
             Column(
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = Modifier.padding(bottom = 10.dp)
+                modifier = Modifier.padding(bottom = 12.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -252,12 +296,12 @@ private fun FramelessClockWeatherHero(
                         imageVector = weatherIcon,
                         contentDescription = weather.conditionText,
                         tint = OledColors.TextSecondary,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                     Text(
                         text = weather.temperatureC?.let { "${it.roundToInt()}°" } ?: "--°",
                         color = OledColors.TextPrimary,
-                        fontSize = 24.sp,
+                        fontSize = 26.sp,
                         fontWeight = FontWeight.Light
                     )
                 }
@@ -290,11 +334,135 @@ private fun FramelessClockWeatherHero(
                 )
             }
         }
+
+        if (showHourly && weather.hourly.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(2.dp))
+            HourlyForecastStrip(points = weather.hourly)
+        }
+    }
+}
+
+@Composable
+private fun HourlyForecastStrip(points: List<HourlyWeatherPoint>) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        points.forEach { pt ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = pt.hourLabel,
+                    color = OledColors.TextTertiary,
+                    fontSize = 11.sp
+                )
+                Icon(
+                    imageVector = weatherCodeToIcon(pt.weatherCode, isDay = true),
+                    contentDescription = null,
+                    tint = OledColors.TextSecondary,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = "${pt.tempC.roundToInt()}°",
+                    color = OledColors.TextPrimary.copy(alpha = 0.85f),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Light
+                )
+            }
+        }
     }
 }
 
 /**
- * Razor-thin minimalist telemetry strip (CPU, RAM, Temp) with hairline progress indicators.
+ * Live MacBook + Pixel battery status row.
+ */
+@Composable
+private fun BatteryStatusRow(metrics: SystemMetricsPayload) {
+    val context = LocalContext.current
+    var pixelBatteryPct by remember { mutableIntStateOf(100) }
+    var pixelCharging by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            if (intent != null) {
+                val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+                if (level >= 0) {
+                    pixelBatteryPct = ((level * 100f) / scale).roundToInt().coerceIn(0, 100)
+                }
+                val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                pixelCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                    status == BatteryManager.BATTERY_STATUS_FULL
+            }
+            delay(30_000L)
+        }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.LaptopMac,
+                contentDescription = "Mac",
+                tint = OledColors.TextTertiary,
+                modifier = Modifier.size(14.dp)
+            )
+            val macText = metrics.batteryPercent?.let { "$it%" } ?: "AC"
+            val macCharging = metrics.isCharging == true
+            Text(
+                text = "Mac $macText",
+                color = OledColors.TextSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Normal
+            )
+            if (macCharging) {
+                Icon(
+                    imageVector = Icons.Rounded.BatteryChargingFull,
+                    contentDescription = "Cargando",
+                    tint = OledColors.IosGreen,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Smartphone,
+                contentDescription = "Pixel",
+                tint = OledColors.TextTertiary,
+                modifier = Modifier.size(13.dp)
+            )
+            Text(
+                text = "Pixel $pixelBatteryPct%",
+                color = OledColors.TextSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Normal
+            )
+            Icon(
+                imageVector = if (pixelCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
+                contentDescription = null,
+                tint = if (pixelCharging) OledColors.IosGreen else OledColors.TextTertiary,
+                modifier = Modifier.size(13.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Razor-thin minimalist telemetry strip (CPU, RAM used/total, Temp).
  */
 @Composable
 private fun MinimalTelemetryStrip(
@@ -326,7 +494,7 @@ private fun MinimalTelemetryStrip(
             modifier = Modifier.weight(1f)
         )
         MinimalMetricColumn(
-            label = "RAM",
+            label = "RAM ${metrics.ramTotalGb.roundToInt()}G",
             value = String.format(Locale.US, "%.1fG", metrics.ramUsedGb),
             progress = ramFraction,
             accentColor = OledColors.IosGreen,
@@ -370,12 +538,12 @@ private fun MinimalMetricColumn(
                 color = OledColors.TextTertiary,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Medium,
-                letterSpacing = 1.sp
+                letterSpacing = 0.8.sp
             )
             Text(
                 text = value,
                 color = OledColors.TextPrimary,
-                fontSize = 15.sp,
+                fontSize = 16.sp,
                 fontWeight = FontWeight.Light
             )
         }
@@ -383,7 +551,7 @@ private fun MinimalMetricColumn(
             progress = { animated.coerceAtLeast(0.02f) },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(2.dp)
+                .height(2.5.dp)
                 .clip(CircleShape),
             color = accentColor.copy(alpha = 0.85f),
             trackColor = Color.White.copy(alpha = 0.07f)
@@ -392,13 +560,194 @@ private fun MinimalMetricColumn(
 }
 
 /**
- * Frameless media & audio control section with borderless icons.
+ * 4 favorite Stream Deck quick actions right inside StandBy for 1-tap desktop control.
+ */
+@Composable
+private fun QuickDeckActionsRow(
+    buttons: List<DeckButton>,
+    onTrigger: (DeckButton) -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        buttons.forEach { btn ->
+            val accent = remember(btn.accentColor) { parseHexColor(btn.accentColor) }
+            val decodedIcon by rememberDecodedBase64Bitmap(btn.iconBase64)
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(66.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF070709))
+                    .border(0.5.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(14.dp))
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onTrigger(btn)
+                    }
+                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                when (btn.iconType) {
+                    DeckIconType.APP_ICON -> {
+                        if (decodedIcon != null) {
+                            Image(
+                                bitmap = decodedIcon!!,
+                                contentDescription = btn.label,
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                            )
+                        } else {
+                            Icon(
+                                imageVector = sfSymbolToVectorFallback(btn.iconName),
+                                contentDescription = btn.label,
+                                tint = accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    DeckIconType.SF_SYMBOL -> {
+                        if (decodedIcon != null) {
+                            Image(
+                                bitmap = decodedIcon!!,
+                                contentDescription = btn.label,
+                                colorFilter = ColorFilter.tint(accent),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = sfSymbolToVectorFallback(btn.iconName),
+                                contentDescription = btn.label,
+                                tint = accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(5.dp))
+                Text(
+                    text = btn.label,
+                    color = OledColors.TextSecondary,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Ultra-minimalist 25:00 Pomodoro desk focus timer with 1-tap Play/Pause and Reset.
+ */
+@Composable
+private fun MinimalPomodoroRow() {
+    val haptic = LocalHapticFeedback.current
+    var remainingSec by remember { mutableIntStateOf(POMODORO_DEFAULT_SECONDS) }
+    var isRunning by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isRunning) {
+        while (isRunning && remainingSec > 0) {
+            delay(1_000L)
+            remainingSec -= 1
+            if (remainingSec == 0) {
+                isRunning = false
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
+        }
+    }
+
+    val mins = remainingSec / 60
+    val secs = remainingSec % 60
+    val formatted = String.format(Locale.US, "%02d:%02d", mins, secs)
+    val progress = 1f - (remainingSec.toFloat() / POMODORO_DEFAULT_SECONDS.toFloat())
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Timer,
+                    contentDescription = "Pomodoro",
+                    tint = if (isRunning) OledColors.IosOrange else OledColors.TextTertiary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = if (isRunning) "Enfoque activo" else "Pomodoro",
+                    color = OledColors.TextSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Normal
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = formatted,
+                    color = if (isRunning) OledColors.TextPrimary else OledColors.TextSecondary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Light
+                )
+                BorderlessIconAction(
+                    icon = if (isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    description = if (isRunning) "Pausar Pomodoro" else "Iniciar Pomodoro",
+                    tint = if (isRunning) OledColors.IosOrange else OledColors.TextPrimary,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (remainingSec == 0) remainingSec = POMODORO_DEFAULT_SECONDS
+                        isRunning = !isRunning
+                    }
+                )
+                BorderlessIconAction(
+                    icon = Icons.Rounded.Refresh,
+                    description = "Reiniciar Pomodoro",
+                    tint = OledColors.TextTertiary,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        isRunning = false
+                        remainingSec = POMODORO_DEFAULT_SECONDS
+                    }
+                )
+            }
+        }
+
+        LinearProgressIndicator(
+            progress = { progress.coerceIn(0f, 1f) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.5.dp)
+                .clip(CircleShape),
+            color = if (isRunning) OledColors.IosOrange else OledColors.TextTertiary,
+            trackColor = Color.White.copy(alpha = 0.06f)
+        )
+    }
+}
+
+/**
+ * Minimalist media & audio control section with track elapsed/total duration.
  */
 @Composable
 private fun MinimalMediaSection(
     mediaState: MediaStatePayload,
     outputVolume: Int,
     isMicMuted: Boolean,
+    isPortrait: Boolean,
     onMediaCommand: (MediaCommandType) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -432,13 +781,13 @@ private fun MinimalMediaSection(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .size(if (isPortrait) 54.dp else 46.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(OledColors.GlassSurface),
                 contentAlignment = Alignment.Center
             ) {
@@ -454,19 +803,19 @@ private fun MinimalMediaSection(
                         imageVector = Icons.Rounded.MusicNote,
                         contentDescription = null,
                         tint = OledColors.TextTertiary,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(1.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
                     text = if (hasTrack) mediaState.track else "En reposo",
                     color = OledColors.TextPrimary,
-                    fontSize = 14.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Normal,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -488,15 +837,34 @@ private fun MinimalMediaSection(
             )
         }
 
-        LinearProgressIndicator(
-            progress = { progress },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.5.dp)
-                .clip(CircleShape),
-            color = if (hasTrack) OledColors.TextPrimary.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.12f),
-            trackColor = Color.White.copy(alpha = 0.06f)
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .clip(CircleShape),
+                color = if (hasTrack) OledColors.TextPrimary.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.12f),
+                trackColor = Color.White.copy(alpha = 0.06f)
+            )
+            if (hasTrack && mediaState.durationMs > 0L) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = formatDurationMs(localProgressMs),
+                        color = OledColors.TextTertiary,
+                        fontSize = 10.sp
+                    )
+                    Text(
+                        text = formatDurationMs(mediaState.durationMs),
+                        color = OledColors.TextTertiary,
+                        fontSize = 10.sp
+                    )
+                }
+            }
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -504,7 +872,7 @@ private fun MinimalMediaSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 BorderlessIconAction(
@@ -544,7 +912,7 @@ private fun MinimalMediaSection(
             }
 
             Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 BorderlessIconAction(
@@ -557,7 +925,7 @@ private fun MinimalMediaSection(
                 )
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
                         .background(OledColors.TextPrimary)
                         .clickable {
@@ -570,7 +938,7 @@ private fun MinimalMediaSection(
                         imageVector = if (mediaState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = "Play/Pause",
                         tint = Color.Black,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(21.dp)
                     )
                 }
                 BorderlessIconAction(
@@ -624,7 +992,7 @@ private fun MinimalNotificationsSection(
 
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -803,6 +1171,13 @@ private fun MinimalNotificationRow(
             )
         }
     }
+}
+
+private fun formatDurationMs(ms: Long): String {
+    val totalSec = (ms / 1_000L).coerceAtLeast(0L)
+    val mins = totalSec / 60L
+    val secs = totalSec % 60L
+    return String.format(Locale.US, "%d:%02d", mins, secs)
 }
 
 private fun weatherCodeToIcon(code: Int, isDay: Boolean): ImageVector = when (code) {
