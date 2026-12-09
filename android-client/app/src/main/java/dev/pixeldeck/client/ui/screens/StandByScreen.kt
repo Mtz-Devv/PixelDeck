@@ -83,57 +83,33 @@ fun StandByScreen(
     mediaState: MediaStatePayload,
     notifications: List<MacNotificationPayload>,
     weatherState: WeatherUiState,
+    isPortrait: Boolean,
     onMediaCommand: (MediaCommandType) -> Unit,
     onDismissNotification: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(top = 12.dp, bottom = 12.dp, end = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        // LEFT COLUMN: Large Clock + Local Weather + Media & Audio Card
+    if (isPortrait) {
         Column(
-            modifier = Modifier
-                .weight(1.05f)
-                .fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(0.95f),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ClockHeroCard(modifier = Modifier.weight(1.25f).fillMaxHeight())
-                WeatherCard(weather = weatherState, modifier = Modifier.weight(0.85f).fillMaxHeight())
-            }
+            MinimalClockWeatherHeader(weather = weatherState)
+
+            TelemetryRingsCard(
+                metrics = metrics,
+                compact = true,
+                modifier = Modifier.fillMaxWidth()
+            )
 
             SpotifyCard(
                 mediaState = mediaState,
                 outputVolume = metrics.outputVolume,
                 isMicMuted = metrics.isMicMuted,
+                compact = true,
                 onMediaCommand = onMediaCommand,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(0.95f)
-            )
-        }
-
-        // RIGHT COLUMN: Activity Rings (CPU/RAM/Temp) + Scrollable macOS Notifications Feed
-        Column(
-            modifier = Modifier
-                .weight(0.95f)
-                .fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            TelemetryRingsCard(
-                metrics = metrics,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(0.82f)
+                modifier = Modifier.fillMaxWidth()
             )
 
             NotificationsFeedCard(
@@ -141,14 +117,75 @@ fun StandByScreen(
                 onDismiss = onDismissNotification,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1.08f)
+                    .weight(1f)
             )
+        }
+    } else {
+        Row(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(top = 12.dp, bottom = 12.dp, end = 16.dp, start = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1.05f)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                MinimalClockWeatherHeader(
+                    weather = weatherState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(0.95f)
+                )
+
+                SpotifyCard(
+                    mediaState = mediaState,
+                    outputVolume = metrics.outputVolume,
+                    isMicMuted = metrics.isMicMuted,
+                    compact = false,
+                    onMediaCommand = onMediaCommand,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(0.95f)
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(0.95f)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                TelemetryRingsCard(
+                    metrics = metrics,
+                    compact = false,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(0.84f)
+                )
+
+                NotificationsFeedCard(
+                    notifications = notifications,
+                    onDismiss = onDismissNotification,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1.06f)
+                )
+            }
         }
     }
 }
 
+/**
+ * Minimalist unified Clock + Weather hero widget with clean typography and open negative space.
+ */
 @Composable
-private fun ClockHeroCard(modifier: Modifier = Modifier) {
+private fun MinimalClockWeatherHeader(
+    weather: WeatherUiState,
+    modifier: Modifier = Modifier
+) {
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     LaunchedEffect(Unit) {
@@ -160,105 +197,79 @@ private fun ClockHeroCard(modifier: Modifier = Modifier) {
 
     val date = remember(nowMs / 1000L) { Date(nowMs) }
     val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
-    val dateFormatter = remember { SimpleDateFormat("EEE, d MMM", Locale("es", "ES")) }
+    val dateFormatter = remember { SimpleDateFormat("EEEE, d MMM", Locale("es", "ES")) }
 
     val timeStr = timeFormatter.format(date)
-    val dateStr = dateFormatter.format(date).uppercase(Locale("es", "ES"))
+    val dateStr = dateFormatter.format(date).replaceFirstChar { it.uppercase() }
 
-    Box(
+    val weatherIcon = remember(weather.weatherCode, weather.isDay) {
+        weatherCodeToIcon(weather.weatherCode, weather.isDay)
+    }
+    val weatherTint = when {
+        weather.weatherCode == 0 && weather.isDay -> OledColors.IosOrange
+        weather.weatherCode in 51..82 -> OledColors.IosCyan
+        weather.weatherCode >= 95 -> OledColors.IosPurple
+        else -> OledColors.TextSecondary
+    }
+
+    Row(
         modifier = modifier
-            .clip(RoundedCornerShape(26.dp))
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
             .background(OledColors.GlassSurface)
-            .border(1.dp, OledColors.SubtleBorder, RoundedCornerShape(26.dp))
-            .padding(horizontal = 18.dp, vertical = 14.dp),
-        contentAlignment = Alignment.CenterStart
+            .border(0.75.dp, OledColors.SubtleBorder, RoundedCornerShape(24.dp))
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Column(verticalArrangement = Arrangement.Center) {
             Text(
                 text = dateStr,
-                color = OledColors.IosRed,
+                color = OledColors.TextSecondary,
                 fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.2.sp
+                fontWeight = FontWeight.Medium
             )
-            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = timeStr,
                 color = OledColors.TextPrimary,
-                fontSize = 66.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-2).sp,
+                fontSize = 64.sp,
+                fontWeight = FontWeight.Light,
+                letterSpacing = (-2.5).sp,
                 maxLines = 1
             )
         }
-    }
-}
 
-@Composable
-private fun WeatherCard(
-    weather: WeatherUiState,
-    modifier: Modifier = Modifier
-) {
-    val icon = remember(weather.weatherCode, weather.isDay) {
-        weatherCodeToIcon(weather.weatherCode, weather.isDay)
-    }
-
-    val accentTint = when {
-        weather.weatherCode == 0 && weather.isDay -> OledColors.IosOrange
-        weather.weatherCode in 51..82 -> OledColors.IosCyan
-        weather.weatherCode >= 95 -> OledColors.IosPurple
-        else -> OledColors.IosBlue
-    }
-
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(26.dp))
-            .background(OledColors.GlassSurface)
-            .border(1.dp, OledColors.SubtleBorder, RoundedCornerShape(26.dp))
-            .padding(14.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text(
-                text = weather.locationLabel,
-                color = OledColors.TextSecondary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            Icon(
-                imageVector = icon,
-                contentDescription = weather.conditionText,
-                tint = accentTint,
-                modifier = Modifier.size(22.dp)
-            )
-        }
-
-        Text(
-            text = weather.temperatureC?.let { "${it.roundToInt()}°" } ?: "--°",
-            color = OledColors.TextPrimary,
-            fontSize = 40.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = (-1).sp
-        )
-
-        Column {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = weatherIcon,
+                    contentDescription = weather.conditionText,
+                    tint = weatherTint,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = weather.temperatureC?.let { "${it.roundToInt()}°" } ?: "--°",
+                    color = OledColors.TextPrimary,
+                    fontSize = 30.sp,
+                    fontWeight = FontWeight.Light
+                )
+            }
             Text(
                 text = weather.conditionText,
                 color = OledColors.TextSecondary,
-                fontSize = 12.sp,
+                fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             if (weather.highC != null && weather.lowC != null) {
                 Text(
-                    text = "Máx ${weather.highC.roundToInt()}° · Mín ${weather.lowC.roundToInt()}°",
+                    text = "${weather.lowC.roundToInt()}° / ${weather.highC.roundToInt()}°",
                     color = OledColors.TextTertiary,
                     fontSize = 11.sp,
                     maxLines = 1
@@ -273,6 +284,7 @@ private fun SpotifyCard(
     mediaState: MediaStatePayload,
     outputVolume: Int,
     isMicMuted: Boolean,
+    compact: Boolean,
     onMediaCommand: (MediaCommandType) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -280,7 +292,6 @@ private fun SpotifyCard(
     val artworkBitmap by rememberDecodedBase64Bitmap(mediaState.artworkBase64)
     val hasTrack = mediaState.track.isNotBlank()
 
-    // Smooth local progress interpolation so macOS doesn't need to push heavy snapshots every second
     var localProgressMs by remember(mediaState.track, mediaState.progressMs, mediaState.isPlaying) {
         mutableLongStateOf(mediaState.progressMs)
     }
@@ -303,23 +314,22 @@ private fun SpotifyCard(
 
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(26.dp))
+            .clip(RoundedCornerShape(24.dp))
             .background(OledColors.GlassSurface)
-            .border(1.dp, OledColors.SubtleBorder, RoundedCornerShape(26.dp))
-            .padding(16.dp),
-        verticalArrangement = Arrangement.SpaceBetween
+            .border(0.75.dp, OledColors.SubtleBorder, RoundedCornerShape(24.dp))
+            .padding(horizontal = 16.dp, vertical = if (compact) 14.dp else 16.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 14.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(72.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(OledColors.GlassElevated)
-                    .border(1.dp, OledColors.GlassBorder, RoundedCornerShape(16.dp)),
+                    .size(if (compact) 52.dp else 60.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(OledColors.GlassElevated),
                 contentAlignment = Alignment.Center
             ) {
                 if (artworkBitmap != null) {
@@ -333,49 +343,49 @@ private fun SpotifyCard(
                     Icon(
                         imageVector = Icons.Rounded.MusicNote,
                         contentDescription = null,
-                        tint = OledColors.IosGreen,
-                        modifier = Modifier.size(32.dp)
+                        tint = OledColors.TextTertiary,
+                        modifier = Modifier.size(24.dp)
                     )
                 }
             }
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = if (hasTrack) mediaState.track else "Multimedia en reposo",
+                    text = if (hasTrack) mediaState.track else "En reposo",
                     color = OledColors.TextPrimary,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (hasTrack) mediaState.artist else "Spotify o Apple Music en tu Mac",
+                    text = if (hasTrack) mediaState.artist else "Spotify · Apple Music",
                     color = OledColors.TextSecondary,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = if (mediaState.album.isNotBlank()) mediaState.album else "Volumen Mac: $outputVolume%",
-                    color = OledColors.TextTertiary,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
+
+            Text(
+                text = "$outputVolume%",
+                color = OledColors.TextTertiary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+            )
         }
 
         LinearProgressIndicator(
             progress = { progress },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(4.dp)
+                .height(2.5.dp)
                 .clip(CircleShape),
-            color = OledColors.IosGreen,
-            trackColor = Color.White.copy(alpha = 0.12f)
+            color = if (hasTrack) OledColors.TextPrimary else OledColors.TextTertiary,
+            trackColor = Color.White.copy(alpha = 0.08f)
         )
 
         Row(
@@ -389,7 +399,7 @@ private fun SpotifyCard(
             ) {
                 MediaIconButton(
                     icon = Icons.AutoMirrored.Rounded.VolumeDown,
-                    description = "Bajar volumen ($outputVolume%)",
+                    description = "Bajar volumen",
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onMediaCommand(MediaCommandType.VOL_DOWN)
@@ -397,7 +407,7 @@ private fun SpotifyCard(
                 )
                 MediaIconButton(
                     icon = Icons.AutoMirrored.Rounded.VolumeUp,
-                    description = "Subir volumen ($outputVolume%)",
+                    description = "Subir volumen",
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onMediaCommand(MediaCommandType.VOL_UP)
@@ -406,7 +416,7 @@ private fun SpotifyCard(
                 MediaIconButton(
                     icon = if (isMicMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
                     description = if (isMicMuted) "Activar micrófono" else "Silenciar micrófono",
-                    tint = if (isMicMuted) Color.White else OledColors.TextPrimary,
+                    tint = if (isMicMuted) Color.White else OledColors.TextSecondary,
                     containerColor = if (isMicMuted) OledColors.IosRed else OledColors.GlassElevated,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -416,7 +426,7 @@ private fun SpotifyCard(
             }
 
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 MediaIconButton(
@@ -429,9 +439,9 @@ private fun SpotifyCard(
                 )
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
-                        .background(OledColors.IosGreen)
+                        .background(OledColors.TextPrimary)
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             onMediaCommand(MediaCommandType.PLAY_PAUSE)
@@ -442,7 +452,7 @@ private fun SpotifyCard(
                         imageVector = if (mediaState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = "Play/Pause",
                         tint = Color.Black,
-                        modifier = Modifier.size(26.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
                 MediaIconButton(
@@ -462,13 +472,13 @@ private fun SpotifyCard(
 private fun MediaIconButton(
     icon: ImageVector,
     description: String,
-    tint: Color = OledColors.TextPrimary,
+    tint: Color = OledColors.TextSecondary,
     containerColor: Color = OledColors.GlassElevated,
     onClick: () -> Unit
 ) {
     Box(
         modifier = Modifier
-            .size(38.dp)
+            .size(36.dp)
             .clip(CircleShape)
             .background(containerColor)
             .clickable(onClick = onClick),
@@ -478,7 +488,7 @@ private fun MediaIconButton(
             imageVector = icon,
             contentDescription = description,
             tint = tint,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier.size(18.dp)
         )
     }
 }
@@ -486,6 +496,7 @@ private fun MediaIconButton(
 @Composable
 private fun TelemetryRingsCard(
     metrics: SystemMetricsPayload,
+    compact: Boolean,
     modifier: Modifier = Modifier
 ) {
     val cpuFraction = (metrics.cpuPercent / 100.0).toFloat().coerceIn(0f, 1f)
@@ -502,32 +513,12 @@ private fun TelemetryRingsCard(
 
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(26.dp))
+            .clip(RoundedCornerShape(24.dp))
             .background(OledColors.GlassSurface)
-            .border(1.dp, OledColors.SubtleBorder, RoundedCornerShape(26.dp))
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.SpaceBetween
+            .border(0.75.dp, OledColors.SubtleBorder, RoundedCornerShape(24.dp))
+            .padding(horizontal = 16.dp, vertical = if (compact) 14.dp else 16.dp),
+        verticalArrangement = Arrangement.Center
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "APPLE SILICON TELEMETRY",
-                color = OledColors.TextTertiary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.sp
-            )
-            Text(
-                text = if (metrics.isMicMuted) "MIC SILENCIADO · VOL ${metrics.outputVolume}%" else "VOL ${metrics.outputVolume}%",
-                color = if (metrics.isMicMuted) OledColors.IosRed else OledColors.TextTertiary,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -538,21 +529,21 @@ private fun TelemetryRingsCard(
                 ringColor = OledColors.IosCyan,
                 centerValue = "${metrics.cpuPercent.roundToInt()}%",
                 label = "CPU",
-                subLabel = "Carga"
+                ringSize = if (compact) 62.dp else 72.dp
             )
             ActivityRingGauge(
                 progress = ramFraction,
                 ringColor = OledColors.IosGreen,
-                centerValue = String.format(Locale.US, "%.1f", metrics.ramUsedGb),
-                label = "RAM GB",
-                subLabel = "de ${metrics.ramTotalGb.roundToInt()} GB"
+                centerValue = String.format(Locale.US, "%.1fG", metrics.ramUsedGb),
+                label = "RAM",
+                ringSize = if (compact) 62.dp else 72.dp
             )
             ActivityRingGauge(
                 progress = tempFraction,
                 ringColor = tempColor,
                 centerValue = "${metrics.tempCelsius.roundToInt()}°",
                 label = "TEMP",
-                subLabel = "SoC °C"
+                ringSize = if (compact) 62.dp else 72.dp
             )
         }
     }
@@ -564,7 +555,7 @@ private fun ActivityRingGauge(
     ringColor: Color,
     centerValue: String,
     label: String,
-    subLabel: String
+    ringSize: androidx.compose.ui.unit.Dp
 ) {
     val animatedProgress by animateFloatAsState(
         targetValue = progress,
@@ -577,13 +568,13 @@ private fun ActivityRingGauge(
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Box(
-            modifier = Modifier.size(76.dp),
+            modifier = Modifier.size(ringSize),
             contentAlignment = Alignment.Center
         ) {
-            Canvas(modifier = Modifier.fillMaxSize().padding(4.dp)) {
-                val stroke = Stroke(width = 8.dp.toPx(), cap = StrokeCap.Round)
+            Canvas(modifier = Modifier.fillMaxSize().padding(3.dp)) {
+                val stroke = Stroke(width = 5.5.dp.toPx(), cap = StrokeCap.Round)
                 drawArc(
-                    color = ringColor.copy(alpha = 0.18f),
+                    color = Color.White.copy(alpha = 0.08f),
                     startAngle = -90f,
                     sweepAngle = 360f,
                     useCenter = false,
@@ -600,14 +591,17 @@ private fun ActivityRingGauge(
             Text(
                 text = centerValue,
                 color = OledColors.TextPrimary,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
             )
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(label, color = ringColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            Text(subLabel, color = OledColors.TextTertiary, fontSize = 10.sp)
-        }
+        Text(
+            text = label,
+            color = OledColors.TextTertiary,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 0.8.sp
+        )
     }
 }
 
@@ -621,9 +615,9 @@ private fun NotificationsFeedCard(
 
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(26.dp))
+            .clip(RoundedCornerShape(24.dp))
             .background(OledColors.GlassSurface)
-            .border(1.dp, OledColors.SubtleBorder, RoundedCornerShape(26.dp))
+            .border(0.75.dp, OledColors.SubtleBorder, RoundedCornerShape(24.dp))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -633,18 +627,16 @@ private fun NotificationsFeedCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "NOTIFICACIONES MACOS",
-                color = OledColors.TextTertiary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.sp
+                text = "Notificaciones",
+                color = OledColors.TextSecondary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
             )
             if (notifications.isNotEmpty()) {
                 Text(
                     text = "${notifications.size}",
-                    color = OledColors.IosBlue,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
+                    color = OledColors.TextTertiary,
+                    fontSize = 11.sp
                 )
             }
         }
@@ -656,18 +648,18 @@ private fun NotificationsFeedCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.NotificationsNone,
                         contentDescription = null,
                         tint = OledColors.TextTertiary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "Sin notificaciones recientes",
+                        text = "Sin notificaciones",
                         color = OledColors.TextTertiary,
-                        fontSize = 13.sp
+                        fontSize = 12.sp
                     )
                 }
             }
@@ -700,17 +692,16 @@ private fun NotificationRowItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(OledColors.GlassElevated)
-            .border(1.dp, OledColors.SubtleBorder, RoundedCornerShape(16.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(9.dp))
+                .size(30.dp)
+                .clip(RoundedCornerShape(8.dp))
                 .background(OledColors.PureBlack),
             contentAlignment = Alignment.Center
         ) {
@@ -724,8 +715,8 @@ private fun NotificationRowItem(
                 Icon(
                     imageVector = Icons.Rounded.NotificationsNone,
                     contentDescription = null,
-                    tint = OledColors.IosBlue,
-                    modifier = Modifier.size(18.dp)
+                    tint = OledColors.TextSecondary,
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
@@ -737,16 +728,16 @@ private fun NotificationRowItem(
             ) {
                 Text(
                     text = notification.appName,
-                    color = OledColors.IosCyan,
+                    color = OledColors.TextSecondary,
                     fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1
                 )
                 Text(
                     text = notification.title,
                     color = OledColors.TextPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -755,7 +746,7 @@ private fun NotificationRowItem(
                 Text(
                     text = notification.body,
                     color = OledColors.TextSecondary,
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -764,17 +755,16 @@ private fun NotificationRowItem(
 
         Box(
             modifier = Modifier
-                .size(28.dp)
+                .size(26.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.08f))
-            .clickable(onClick = onDismiss),
+                .clickable(onClick = onDismiss),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Rounded.Close,
                 contentDescription = "Descartar",
-                tint = OledColors.TextSecondary,
-                modifier = Modifier.size(15.dp)
+                tint = OledColors.TextTertiary,
+                modifier = Modifier.size(14.dp)
             )
         }
     }

@@ -10,8 +10,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -28,6 +31,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import dev.pixeldeck.client.network.ConnectionUiState
+import dev.pixeldeck.client.ui.components.BottomNavBar
 import dev.pixeldeck.client.ui.components.DeckTab
 import dev.pixeldeck.client.ui.components.PairingOverlay
 import dev.pixeldeck.client.ui.components.SidebarRail
@@ -127,32 +131,22 @@ private fun PixelDeckRootScreen(
         intervalMs = 45_000L
     )
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(OledColors.PureBlack)
     ) {
-        // Outer symmetric padding absorbs `shiftX`/`shiftY` so borders and shadows never clip outside the viewport
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 4.dp, vertical = 4.dp)
-                .offset(x = shiftX, y = shiftY)
-        ) {
-            SidebarRail(
-                selectedTab = selectedTab,
-                connectionState = connectionState,
-                onSelectTab = { viewModel.selectTab(it, fromUser = true) },
-                onConnectionIndicatorClick = { viewModel.setConnectionOverlayVisible(true) }
-            )
+        val isPortrait = maxHeight > maxWidth
 
-            Box(modifier = Modifier.weight(1f)) {
+        val activeContent: @Composable (Modifier) -> Unit = { contentModifier ->
+            Box(modifier = contentModifier) {
                 when (selectedTab) {
                     DeckTab.STANDBY -> StandByScreen(
                         metrics = systemMetrics,
                         mediaState = mediaState,
                         notifications = notifications,
                         weatherState = weatherState,
+                        isPortrait = isPortrait,
                         onMediaCommand = { viewModel.deckClient.sendMediaCommand(it) },
                         onDismissNotification = { viewModel.deckClient.dismissNotification(it) }
                     )
@@ -160,13 +154,51 @@ private fun PixelDeckRootScreen(
                     DeckTab.STREAM_DECK -> StreamDeckScreen(
                         deckConfig = deckConfig,
                         actionAcks = viewModel.deckClient.actionAcks,
+                        isPortrait = isPortrait,
                         onTriggerButton = { viewModel.deckClient.executeDeckButton(it.id) }
                     )
 
                     DeckTab.NIGHT_MODE -> NightModeScreen(
+                        isPortrait = isPortrait,
                         onExitNightMode = { viewModel.selectTab(DeckTab.STANDBY, fromUser = true) }
                     )
                 }
+            }
+        }
+
+        if (isPortrait) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                    .offset(x = shiftX, y = shiftY)
+            ) {
+                activeContent(
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                )
+                BottomNavBar(
+                    selectedTab = selectedTab,
+                    connectionState = connectionState,
+                    onSelectTab = { viewModel.selectTab(it, fromUser = true) },
+                    onConnectionIndicatorClick = { viewModel.setConnectionOverlayVisible(true) }
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                    .offset(x = shiftX, y = shiftY)
+            ) {
+                SidebarRail(
+                    selectedTab = selectedTab,
+                    connectionState = connectionState,
+                    onSelectTab = { viewModel.selectTab(it, fromUser = true) },
+                    onConnectionIndicatorClick = { viewModel.setConnectionOverlayVisible(true) }
+                )
+                activeContent(Modifier.weight(1f))
             }
         }
 
@@ -176,6 +208,7 @@ private fun PixelDeckRootScreen(
                 discoveredMacs = discoveredMacs,
                 lastHost = viewModel.tokenStore.lastHost,
                 lastPort = viewModel.tokenStore.lastPort,
+                isPortrait = isPortrait,
                 onSelectMac = { host, port ->
                     viewModel.deckClient.connect(host, port)
                 },

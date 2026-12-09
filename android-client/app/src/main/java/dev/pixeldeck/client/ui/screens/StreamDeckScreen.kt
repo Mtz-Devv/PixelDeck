@@ -42,7 +42,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -70,10 +69,10 @@ import kotlinx.coroutines.launch
 fun StreamDeckScreen(
     deckConfig: DeckConfigPayload,
     actionAcks: SharedFlow<ActionAckPayload>,
+    isPortrait: Boolean,
     onTriggerButton: (DeckButton) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // Non-blocking concurrent flash map so rapid multi-taps flash immediately without sequential queueing
     val flashMap = remember { mutableStateMapOf<String, Boolean>() }
     var lastErrorBanner by remember { mutableStateOf<String?>(null) }
 
@@ -85,14 +84,14 @@ fun StreamDeckScreen(
             flashJobs[ack.buttonId]?.cancel()
             flashJobs[ack.buttonId] = launch {
                 flashMap[ack.buttonId] = ack.success
-                delay(460L)
+                delay(420L)
                 flashMap.remove(ack.buttonId)
             }
 
             if (!ack.success) {
                 errorBannerJob?.cancel()
                 errorBannerJob = launch {
-                    lastErrorBanner = ack.message?.takeIf { it.isNotBlank() } ?: "Error ejecutando acción en Mac"
+                    lastErrorBanner = ack.message?.takeIf { it.isNotBlank() } ?: "Error ejecutando acción"
                     delay(3_200L)
                     lastErrorBanner = null
                 }
@@ -103,20 +102,26 @@ fun StreamDeckScreen(
     val pages = deckConfig.pages
     if (pages.isEmpty()) {
         Box(
-            modifier = modifier.fillMaxSize(),
+            modifier = modifier
+                .fillMaxSize()
+                .padding(24.dp),
             contentAlignment = Alignment.Center
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Text(
-                    text = "Esperando configuración del Deck",
+                    text = "Sin botones sincronizados",
                     color = OledColors.TextPrimary,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "Conecta tu Mac y abre el Editor de Deck para sincronizar tus botones 5×3.",
+                    text = "Conecta tu Mac para cargar tu cuadrícula de accesos rápidos.",
                     color = OledColors.TextSecondary,
-                    fontSize = 13.sp
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center
                 )
             }
         }
@@ -125,7 +130,6 @@ fun StreamDeckScreen(
 
     val pagerState = rememberPagerState(pageCount = { pages.size })
 
-    // Safely clamp currentPage if pages are deleted remotely in the macOS Deck Editor
     LaunchedEffect(pages.size) {
         if (pagerState.currentPage >= pages.size) {
             pagerState.scrollToPage((pages.size - 1).coerceAtLeast(0))
@@ -136,13 +140,18 @@ fun StreamDeckScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = 10.dp, bottom = 10.dp, end = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(
+                    start = if (isPortrait) 16.dp else 4.dp,
+                    end = 16.dp,
+                    top = 12.dp,
+                    bottom = 12.dp
+                ),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
+                    .padding(horizontal = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -150,9 +159,9 @@ fun StreamDeckScreen(
                 val activePageName = pages.getOrNull(safeIdx)?.name ?: "Deck"
                 Text(
                     text = activePageName,
-                    color = OledColors.TextPrimary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold
+                    color = OledColors.TextSecondary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
                 )
 
                 Row(
@@ -163,10 +172,12 @@ fun StreamDeckScreen(
                         val isCurrent = index == safeIdx
                         Box(
                             modifier = Modifier
-                                .height(6.dp)
-                                .size(width = if (isCurrent) 20.dp else 6.dp, height = 6.dp)
+                                .size(width = if (isCurrent) 16.dp else 5.dp, height = 5.dp)
                                 .clip(CircleShape)
-                                .background(if (isCurrent) OledColors.IosBlue else OledColors.TextTertiary.copy(alpha = 0.45f))
+                                .background(
+                                    if (isCurrent) OledColors.TextPrimary
+                                    else OledColors.TextTertiary.copy(alpha = 0.5f)
+                                )
                         )
                     }
                 }
@@ -177,11 +188,12 @@ fun StreamDeckScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                pageSpacing = 16.dp
+                pageSpacing = 14.dp
             ) { pageIndex ->
                 val page = pages.getOrNull(pageIndex) ?: return@HorizontalPager
                 DeckPageGrid(
                     page = page,
+                    isPortrait = isPortrait,
                     flashMap = flashMap,
                     onTriggerButton = onTriggerButton
                 )
@@ -198,9 +210,9 @@ fun StreamDeckScreen(
         ) {
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xEE220B0B))
-                    .border(1.dp, OledColors.IosRed.copy(alpha = 0.75f), RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xEE1A0909))
+                    .border(0.75.dp, OledColors.IosRed.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -214,17 +226,20 @@ fun StreamDeckScreen(
                 Text(
                     text = lastErrorBanner.orEmpty(),
                     color = OledColors.TextPrimary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium
+                    fontSize = 12.sp
                 )
             }
         }
     }
 }
 
+/**
+ * Adaptive 15-slot grid: 5×3 in landscape and 3×5 in portrait so all 15 buttons remain comfortably accessible without scrolling.
+ */
 @Composable
 private fun DeckPageGrid(
     page: DeckPage,
+    isPortrait: Boolean,
     flashMap: Map<String, Boolean>,
     onTriggerButton: (DeckButton) -> Unit
 ) {
@@ -232,19 +247,22 @@ private fun DeckPageGrid(
         page.buttons.associateBy { it.slotIndex }
     }
 
+    val rowCount = if (isPortrait) 5 else 3
+    val colCount = if (isPortrait) 3 else 5
+
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        for (row in 0 until 3) {
+        for (row in 0 until rowCount) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                for (col in 0 until 5) {
-                    val slotIndex = row * 5 + col
+                for (col in 0 until colCount) {
+                    val slotIndex = row * colCount + col
                     val button = buttonsBySlot[slotIndex]
                     if (button != null) {
                         StreamDeckTile(
@@ -260,9 +278,9 @@ private fun DeckPageGrid(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(Color(0xFF070709))
-                                .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(20.dp))
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color(0xFF050507))
+                                .border(0.75.dp, Color.White.copy(alpha = 0.04f), RoundedCornerShape(18.dp))
                         )
                     }
                 }
@@ -286,50 +304,44 @@ private fun StreamDeckTile(
 
     val scale by animateFloatAsState(
         targetValue = when {
-            isPressed -> 0.93f
-            ackFlashState == true -> 1.03f
+            isPressed -> 0.94f
+            ackFlashState == true -> 1.02f
             else -> 1f
         },
-        animationSpec = tween(durationMillis = 120),
+        animationSpec = tween(durationMillis = 110),
         label = "tileScale"
     )
 
     val containerBg by animateColorAsState(
         targetValue = when {
-            ackFlashState == true -> accent.copy(alpha = 0.42f)
-            ackFlashState == false -> OledColors.IosRed.copy(alpha = 0.38f)
-            isPressed -> accent.copy(alpha = 0.22f)
+            ackFlashState == true -> accent.copy(alpha = 0.28f)
+            ackFlashState == false -> OledColors.IosRed.copy(alpha = 0.28f)
+            isPressed -> accent.copy(alpha = 0.16f)
             else -> OledColors.GlassSurface
         },
-        animationSpec = tween(durationMillis = 160),
+        animationSpec = tween(durationMillis = 140),
         label = "tileBg"
     )
 
     val borderColor by animateColorAsState(
         targetValue = when {
-            ackFlashState == true -> Color.White
+            ackFlashState == true -> Color.White.copy(alpha = 0.85f)
             ackFlashState == false -> OledColors.IosRed
-            isPressed -> Color.White.copy(alpha = 0.9f)
-            else -> accent.copy(alpha = 0.85f)
+            isPressed -> accent.copy(alpha = 0.85f)
+            else -> accent.copy(alpha = 0.28f)
         },
-        animationSpec = tween(durationMillis = 160),
+        animationSpec = tween(durationMillis = 140),
         label = "tileBorder"
     )
 
-    val borderWidth = if (ackFlashState != null || isPressed) 2.5.dp else 1.5.dp
+    val borderWidth = if (ackFlashState != null || isPressed) 1.5.dp else 0.75.dp
 
     Box(
         modifier = modifier
             .scale(scale)
-            .shadow(
-                elevation = if (ackFlashState == true) 16.dp else 6.dp,
-                shape = RoundedCornerShape(20.dp),
-                ambientColor = accent,
-                spotColor = accent
-            )
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(containerBg)
-            .border(borderWidth, borderColor, RoundedCornerShape(20.dp))
+            .border(borderWidth, borderColor, RoundedCornerShape(18.dp))
             .clickable(
                 interactionSource = interactionSource,
                 indication = null
@@ -351,15 +363,15 @@ private fun StreamDeckTile(
                             bitmap = decodedIcon!!,
                             contentDescription = button.label,
                             modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(9.dp))
                         )
                     } else {
                         Icon(
                             imageVector = sfSymbolToVectorFallback(button.iconName),
                             contentDescription = button.label,
                             tint = accent,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(28.dp)
                         )
                     }
                 }
@@ -369,30 +381,30 @@ private fun StreamDeckTile(
                             bitmap = decodedIcon!!,
                             contentDescription = button.label,
                             colorFilter = ColorFilter.tint(if (ackFlashState == true) Color.White else accent),
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.size(30.dp)
                         )
                     } else {
                         Icon(
                             imageVector = sfSymbolToVectorFallback(button.iconName),
                             contentDescription = button.label,
                             tint = if (ackFlashState == true) Color.White else accent,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(28.dp)
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(7.dp))
 
             Text(
                 text = button.label,
-                color = OledColors.TextPrimary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
+                color = OledColors.TextPrimary.copy(alpha = 0.92f),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
-                lineHeight = 14.sp
+                lineHeight = 13.sp
             )
         }
     }

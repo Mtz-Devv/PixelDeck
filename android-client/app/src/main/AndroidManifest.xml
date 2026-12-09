@@ -28,7 +28,7 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|keyboardHidden"
             android:exported="true"
             android:launchMode="singleTop"
-            android:screenOrientation="sensorLandscape"
+            android:screenOrientation="fullSensor"
             android:theme="@style/Theme.PixelDeck">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

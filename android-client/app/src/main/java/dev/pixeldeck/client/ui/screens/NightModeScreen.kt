@@ -6,7 +6,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -17,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.pixeldeck.client.ui.theme.OledColors
 import kotlinx.coroutines.delay
@@ -26,6 +29,7 @@ import java.util.Locale
 
 @Composable
 fun NightModeScreen(
+    isPortrait: Boolean,
     onExitNightMode: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -59,17 +63,18 @@ fun NightModeScreen(
         ) {
             Text(
                 text = timeFormatter.format(date),
-                color = OledColors.NightRed.copy(alpha = 0.62f),
-                fontSize = 128.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-4).sp
+                color = OledColors.NightRed.copy(alpha = 0.65f),
+                fontSize = if (isPortrait) 96.sp else 128.sp,
+                fontWeight = FontWeight.Light,
+                letterSpacing = (-3).sp
             )
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = dateFormatter.format(date).replaceFirstChar { it.uppercase() },
-                color = OledColors.NightRed.copy(alpha = 0.36f),
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Medium,
-                letterSpacing = 0.8.sp
+                color = OledColors.NightRed.copy(alpha = 0.38f),
+                fontSize = if (isPortrait) 16.sp else 18.sp,
+                fontWeight = FontWeight.Normal,
+                letterSpacing = 0.6.sp
             )
         }
     }

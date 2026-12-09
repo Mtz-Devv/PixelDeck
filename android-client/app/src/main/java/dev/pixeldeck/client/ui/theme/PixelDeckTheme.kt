@@ -60,13 +60,13 @@ import java.security.MessageDigest
 
 object OledColors {
     val PureBlack = Color(0xFF000000)
-    val GlassSurface = Color(0xFF121215)
-    val GlassElevated = Color(0xFF1A1A1F)
-    val GlassBorder = Color(0x26FFFFFF)
-    val SubtleBorder = Color(0x18FFFFFF)
+    val GlassSurface = Color(0xFF0B0B0E)
+    val GlassElevated = Color(0xFF141418)
+    val GlassBorder = Color(0x1CFFFFFF)
+    val SubtleBorder = Color(0x12FFFFFF)
     val TextPrimary = Color(0xFFF5F5F7)
-    val TextSecondary = Color(0xFF98989F)
-    val TextTertiary = Color(0xFF636366)
+    val TextSecondary = Color(0xFF8E8E93)
+    val TextTertiary = Color(0xFF525257)
 
     val IosBlue = Color(0xFF0A84FF)
     val IosCyan = Color(0xFF5AC8FA)
