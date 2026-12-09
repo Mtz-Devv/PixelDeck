@@ -96,9 +96,11 @@ fun StandByScreen(
         Column(
             modifier = modifier
                 .fillMaxSize()
-                .padding(horizontal = 22.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+                .padding(horizontal = 22.dp, vertical = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(22.dp)
         ) {
+            Spacer(modifier = Modifier.weight(0.35f))
+
             FramelessClockWeatherHero(
                 weather = weatherState,
                 isPortrait = true
@@ -117,15 +119,18 @@ fun StandByScreen(
                 onMediaCommand = onMediaCommand
             )
 
+            Spacer(modifier = Modifier.weight(0.65f))
+
             HorizontalDivider(thickness = 0.5.dp, color = HairlineColor)
 
             MinimalNotificationsSection(
                 notifications = notifications,
+                compact = true,
                 onDismiss = onDismissNotification,
                 onClearAll = onClearAllNotifications,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
+                    .height(144.dp)
             )
         }
     } else {
@@ -176,6 +181,7 @@ fun StandByScreen(
 
                 MinimalNotificationsSection(
                     notifications = notifications,
+                    compact = false,
                     onDismiss = onDismissNotification,
                     onClearAll = onClearAllNotifications,
                     modifier = Modifier
@@ -609,6 +615,7 @@ private fun BorderlessIconAction(
 @Composable
 private fun MinimalNotificationsSection(
     notifications: List<MacNotificationPayload>,
+    compact: Boolean,
     onDismiss: (String) -> Unit,
     onClearAll: () -> Unit,
     modifier: Modifier = Modifier
@@ -690,6 +697,7 @@ private fun MinimalNotificationsSection(
                 itemsIndexed(notifications, key = { _, item -> item.id }) { index, item ->
                     MinimalNotificationRow(
                         notification = item,
+                        compact = compact,
                         onDismiss = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onDismiss(item.id)
@@ -710,6 +718,7 @@ private fun MinimalNotificationsSection(
 @Composable
 private fun MinimalNotificationRow(
     notification: MacNotificationPayload,
+    compact: Boolean,
     onDismiss: () -> Unit
 ) {
     val iconBitmap by rememberDecodedBase64Bitmap(notification.appIconBase64)
@@ -717,7 +726,7 @@ private fun MinimalNotificationRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 10.dp),
+            .padding(vertical = if (compact) 7.dp else 10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -773,7 +782,7 @@ private fun MinimalNotificationRow(
                     color = OledColors.TextSecondary,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Light,
-                    maxLines = 2,
+                    maxLines = if (compact) 1 else 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
