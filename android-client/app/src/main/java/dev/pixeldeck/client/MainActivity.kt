@@ -148,7 +148,8 @@ private fun PixelDeckRootScreen(
                         weatherState = weatherState,
                         isPortrait = isPortrait,
                         onMediaCommand = { viewModel.deckClient.sendMediaCommand(it) },
-                        onDismissNotification = { viewModel.deckClient.dismissNotification(it) }
+                        onDismissNotification = { viewModel.deckClient.dismissNotification(it) },
+                        onClearAllNotifications = { viewModel.deckClient.dismissAllNotifications() }
                     )
 
                     DeckTab.STREAM_DECK -> StreamDeckScreen(

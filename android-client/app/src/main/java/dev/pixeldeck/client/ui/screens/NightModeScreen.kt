@@ -45,7 +45,6 @@ fun NightModeScreen(
     val date = remember(nowMs / 1000L) { Date(nowMs) }
     val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     val dateFormatter = remember { SimpleDateFormat("EEEE, d 'de' MMMM", Locale("es", "ES")) }
-
     val interactionSource = remember { MutableInteractionSource() }
 
     Box(
@@ -63,17 +62,17 @@ fun NightModeScreen(
         ) {
             Text(
                 text = timeFormatter.format(date),
-                color = OledColors.NightRed.copy(alpha = 0.65f),
-                fontSize = if (isPortrait) 96.sp else 128.sp,
-                fontWeight = FontWeight.Light,
+                color = OledColors.NightRed.copy(alpha = 0.62f),
+                fontSize = if (isPortrait) 96.sp else 132.sp,
+                fontWeight = FontWeight.ExtraLight,
                 letterSpacing = (-3).sp
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = dateFormatter.format(date).replaceFirstChar { it.uppercase() },
-                color = OledColors.NightRed.copy(alpha = 0.38f),
-                fontSize = if (isPortrait) 16.sp else 18.sp,
-                fontWeight = FontWeight.Normal,
+                color = OledColors.NightRed.copy(alpha = 0.34f),
+                fontSize = if (isPortrait) 15.sp else 17.sp,
+                fontWeight = FontWeight.Light,
                 letterSpacing = 0.6.sp
             )
         }

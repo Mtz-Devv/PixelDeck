@@ -175,6 +175,22 @@ class PixelDeckClient(
         )
     }
 
+    fun dismissAllNotifications() {
+        val ids = _notifications.value.map { it.id }
+        if (ids.isEmpty()) return
+        _notifications.value = emptyList()
+        val socket = activeSocket ?: return
+        val crypto = activeCryptoSession ?: return
+        for (id in ids) {
+            sendEncryptedEnvelope(
+                socket,
+                crypto,
+                MessageType.DISMISS_NOTIFICATION,
+                DismissNotificationPayload(notificationId = id)
+            )
+        }
+    }
+
     fun forgetTokenAndReconnect() {
         tokenStore.clearPairing()
         val host = targetHost

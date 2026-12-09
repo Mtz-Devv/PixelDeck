@@ -8,6 +8,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,18 +21,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Wifi
-import androidx.compose.material.icons.rounded.WifiFind
-import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,7 +49,7 @@ enum class DeckTab {
 }
 
 /**
- * Minimalist left navigation rail for landscape orientation.
+ * Ultra-minimalist left navigation rail for landscape orientation (pure black, zero chrome).
  */
 @Composable
 fun SidebarRail(
@@ -63,69 +62,78 @@ fun SidebarRail(
     val haptic = LocalHapticFeedback.current
     val isNightMode = selectedTab == DeckTab.NIGHT_MODE
 
-    Column(
-        modifier = modifier
-            .fillMaxHeight()
-            .width(60.dp)
-            .background(OledColors.PureBlack)
-            .padding(vertical = 18.dp, horizontal = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        ConnectionStatusPill(
-            connectionState = connectionState,
-            isNightMode = isNightMode,
-            onClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onConnectionIndicatorClick()
-            }
-        )
-
+    Row(modifier = modifier.fillMaxHeight()) {
         Column(
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            modifier = Modifier
+                .fillMaxHeight()
+                .width(52.dp)
+                .background(OledColors.PureBlack)
+                .padding(vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            MinimalNavButton(
-                icon = Icons.Rounded.Dashboard,
-                contentDescription = "StandBy",
-                selected = selectedTab == DeckTab.STANDBY,
-                dimmedForNight = isNightMode,
-                accentColor = OledColors.IosBlue,
+            MinimalConnectionDot(
+                connectionState = connectionState,
+                isNightMode = isNightMode,
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onSelectTab(DeckTab.STANDBY)
+                    onConnectionIndicatorClick()
                 }
             )
-            MinimalNavButton(
-                icon = Icons.Rounded.GridView,
-                contentDescription = "Stream Deck",
-                selected = selectedTab == DeckTab.STREAM_DECK,
-                dimmedForNight = isNightMode,
-                accentColor = OledColors.IosCyan,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onSelectTab(DeckTab.STREAM_DECK)
-                }
-            )
-            MinimalNavButton(
-                icon = Icons.Rounded.Bedtime,
-                contentDescription = "Modo Noche",
-                selected = selectedTab == DeckTab.NIGHT_MODE,
-                dimmedForNight = isNightMode,
-                accentColor = OledColors.NightRed,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onSelectTab(DeckTab.NIGHT_MODE)
-                }
-            )
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                MinimalNavItem(
+                    icon = Icons.Rounded.Dashboard,
+                    contentDescription = "StandBy",
+                    selected = selectedTab == DeckTab.STANDBY,
+                    dimmedForNight = isNightMode,
+                    verticalIndicator = true,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectTab(DeckTab.STANDBY)
+                    }
+                )
+                MinimalNavItem(
+                    icon = Icons.Rounded.GridView,
+                    contentDescription = "Stream Deck",
+                    selected = selectedTab == DeckTab.STREAM_DECK,
+                    dimmedForNight = isNightMode,
+                    verticalIndicator = true,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectTab(DeckTab.STREAM_DECK)
+                    }
+                )
+                MinimalNavItem(
+                    icon = Icons.Rounded.Bedtime,
+                    contentDescription = "Modo Noche",
+                    selected = selectedTab == DeckTab.NIGHT_MODE,
+                    dimmedForNight = isNightMode,
+                    verticalIndicator = true,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectTab(DeckTab.NIGHT_MODE)
+                    }
+                )
+            }
+
+            Spacer(modifier = Modifier.size(16.dp))
         }
 
-        Spacer(modifier = Modifier.size(20.dp))
+        if (!isNightMode) {
+            VerticalDivider(
+                thickness = 0.5.dp,
+                color = Color.White.copy(alpha = 0.06f)
+            )
+        }
     }
 }
 
 /**
- * Minimalist bottom navigation bar for portrait orientation.
+ * Ultra-minimalist bottom navigation bar for portrait orientation.
  */
 @Composable
 fun BottomNavBar(
@@ -143,19 +151,21 @@ fun BottomNavBar(
             .fillMaxWidth()
             .background(OledColors.PureBlack)
     ) {
-        HorizontalDivider(
-            thickness = 0.75.dp,
-            color = if (isNightMode) OledColors.NightRed.copy(alpha = 0.14f) else OledColors.SubtleBorder
-        )
+        if (!isNightMode) {
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = Color.White.copy(alpha = 0.06f)
+            )
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(60.dp)
-                .padding(horizontal = 20.dp),
+                .height(54.dp)
+                .padding(horizontal = 24.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ConnectionStatusPill(
+            MinimalConnectionDot(
                 connectionState = connectionState,
                 isNightMode = isNightMode,
                 onClick = {
@@ -165,37 +175,37 @@ fun BottomNavBar(
             )
 
             Row(
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(28.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                MinimalNavButton(
+                MinimalNavItem(
                     icon = Icons.Rounded.Dashboard,
                     contentDescription = "StandBy",
                     selected = selectedTab == DeckTab.STANDBY,
                     dimmedForNight = isNightMode,
-                    accentColor = OledColors.IosBlue,
+                    verticalIndicator = false,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSelectTab(DeckTab.STANDBY)
                     }
                 )
-                MinimalNavButton(
+                MinimalNavItem(
                     icon = Icons.Rounded.GridView,
                     contentDescription = "Stream Deck",
                     selected = selectedTab == DeckTab.STREAM_DECK,
                     dimmedForNight = isNightMode,
-                    accentColor = OledColors.IosCyan,
+                    verticalIndicator = false,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSelectTab(DeckTab.STREAM_DECK)
                     }
                 )
-                MinimalNavButton(
+                MinimalNavItem(
                     icon = Icons.Rounded.Bedtime,
                     contentDescription = "Modo Noche",
                     selected = selectedTab == DeckTab.NIGHT_MODE,
                     dimmedForNight = isNightMode,
-                    accentColor = OledColors.NightRed,
+                    verticalIndicator = false,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSelectTab(DeckTab.NIGHT_MODE)
@@ -207,111 +217,125 @@ fun BottomNavBar(
 }
 
 @Composable
-private fun ConnectionStatusPill(
+private fun MinimalConnectionDot(
     connectionState: ConnectionUiState,
     isNightMode: Boolean,
     onClick: () -> Unit
 ) {
     val isConnected = connectionState is ConnectionUiState.Connected
-
-    val wifiColor by animateColorAsState(
+    val dotColor by animateColorAsState(
         targetValue = when (connectionState) {
             is ConnectionUiState.Connected -> OledColors.IosGreen
             is ConnectionUiState.Connecting, is ConnectionUiState.PairingRequired, is ConnectionUiState.Searching -> OledColors.IosOrange
             is ConnectionUiState.Disconnected -> OledColors.IosRed
         },
-        label = "wifiColor"
+        label = "statusDotColor"
     )
 
     val pulseAlpha = if (!isConnected && !isNightMode) {
-        val pulseTransition = rememberInfiniteTransition(label = "wifiPulse")
-        val animated by pulseTransition.animateFloat(
-            initialValue = 0.4f,
+        val transition = rememberInfiniteTransition(label = "dotPulse")
+        val animated by transition.animateFloat(
+            initialValue = 0.25f,
             targetValue = 1.0f,
             animationSpec = infiniteRepeatable(
                 animation = tween(durationMillis = 1200),
                 repeatMode = RepeatMode.Reverse
             ),
-            label = "pulseAlpha"
+            label = "dotAlpha"
         )
         animated
     } else {
         1.0f
     }
 
-    val wifiIcon = when (connectionState) {
-        is ConnectionUiState.Connected -> Icons.Rounded.Wifi
-        is ConnectionUiState.Disconnected -> Icons.Rounded.WifiOff
-        else -> Icons.Rounded.WifiFind
-    }
-
+    val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
-            .size(40.dp)
-            .clip(CircleShape)
-            .background(if (isNightMode) Color.Transparent else OledColors.GlassSurface)
-            .clickable(onClick = onClick),
+            .size(36.dp)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = wifiIcon,
-            contentDescription = "Estado Wi-Fi",
-            tint = when {
-                isNightMode -> wifiColor.copy(alpha = 0.25f)
-                isConnected -> OledColors.IosGreen
-                else -> wifiColor.copy(alpha = pulseAlpha)
-            },
-            modifier = Modifier.size(20.dp)
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(
+                    if (isNightMode) dotColor.copy(alpha = 0.22f)
+                    else dotColor.copy(alpha = pulseAlpha)
+                )
         )
-        if (!isNightMode && isConnected) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(7.dp)
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(OledColors.IosGreen)
-            )
-        }
     }
 }
 
 @Composable
-private fun MinimalNavButton(
+private fun MinimalNavItem(
     icon: ImageVector,
     contentDescription: String,
     selected: Boolean,
     dimmedForNight: Boolean,
-    accentColor: Color,
+    verticalIndicator: Boolean,
     onClick: () -> Unit
 ) {
-    val bgColor = when {
-        dimmedForNight && selected -> OledColors.NightRed.copy(alpha = 0.14f)
-        dimmedForNight -> Color.Transparent
-        selected -> accentColor.copy(alpha = 0.16f)
-        else -> Color.Transparent
+    val tint = when {
+        dimmedForNight && selected -> OledColors.NightRed.copy(alpha = 0.7f)
+        dimmedForNight -> OledColors.NightRed.copy(alpha = 0.18f)
+        selected -> OledColors.TextPrimary
+        else -> OledColors.TextTertiary.copy(alpha = 0.7f)
     }
 
-    val iconTint = when {
-        dimmedForNight && selected -> OledColors.NightRed.copy(alpha = 0.72f)
-        dimmedForNight -> OledColors.NightRed.copy(alpha = 0.22f)
-        selected -> accentColor
-        else -> OledColors.TextTertiary
-    }
+    val interactionSource = remember { MutableInteractionSource() }
 
-    Box(
-        modifier = Modifier
-            .size(44.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(bgColor)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = iconTint,
-            modifier = Modifier.size(22.dp)
-        )
+    if (verticalIndicator) {
+        Row(
+            modifier = Modifier
+                .size(40.dp)
+                .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(21.dp)
+            )
+            if (selected) {
+                Spacer(modifier = Modifier.width(4.dp))
+                Box(
+                    modifier = Modifier
+                        .size(3.5.dp)
+                        .clip(CircleShape)
+                        .background(if (dimmedForNight) OledColors.NightRed.copy(alpha = 0.6f) else OledColors.TextPrimary)
+                )
+            }
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .size(40.dp)
+                .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(21.dp)
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Box(
+                modifier = Modifier
+                    .size(3.5.dp)
+                    .clip(CircleShape)
+                    .background(
+                        when {
+                            !selected -> Color.Transparent
+                            dimmedForNight -> OledColors.NightRed.copy(alpha = 0.6f)
+                            else -> OledColors.TextPrimary
+                        }
+                    )
+            )
+        }
     }
 }
