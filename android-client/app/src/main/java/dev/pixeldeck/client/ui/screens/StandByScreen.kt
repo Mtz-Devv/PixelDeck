@@ -5,11 +5,11 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,41 +21,29 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeDown
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AcUnit
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.ArrowDropUp
 import androidx.compose.material.icons.rounded.BatteryChargingFull
-import androidx.compose.material.icons.rounded.BatteryStd
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.LaptopMac
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NightsStay
-import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Thunderstorm
-import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.WbCloudy
 import androidx.compose.material.icons.rounded.WbSunny
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,186 +55,185 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.pixeldeck.client.data.HourlyWeatherPoint
+import dev.pixeldeck.client.data.MarketTickerItem
 import dev.pixeldeck.client.data.WeatherUiState
-import dev.pixeldeck.client.model.DeckButton
-import dev.pixeldeck.client.model.DeckConfigPayload
-import dev.pixeldeck.client.model.DeckIconType
-import dev.pixeldeck.client.model.MacNotificationPayload
 import dev.pixeldeck.client.model.MediaCommandType
 import dev.pixeldeck.client.model.MediaStatePayload
 import dev.pixeldeck.client.model.SystemMetricsPayload
+import dev.pixeldeck.client.ui.components.MascotCompanionCard
 import dev.pixeldeck.client.ui.theme.OledColors
-import dev.pixeldeck.client.ui.theme.parseHexColor
-import dev.pixeldeck.client.ui.theme.rememberDecodedBase64Bitmap
-import dev.pixeldeck.client.ui.theme.sfSymbolToVectorFallback
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val HairlineColor = Color.White.copy(alpha = 0.07f)
-private const val POMODORO_DEFAULT_SECONDS = 25 * 60
+private val CardBorder = Color.White.copy(alpha = 0.08f)
 
 @Composable
 fun StandByScreen(
+    serverName: String,
     metrics: SystemMetricsPayload,
     mediaState: MediaStatePayload,
-    notifications: List<MacNotificationPayload>,
+    notificationsCount: Int,
     weatherState: WeatherUiState,
-    deckConfig: DeckConfigPayload,
+    tickerItems: List<MarketTickerItem>,
+    cpuHistory: List<Float>,
+    ramHistory: List<Float>,
+    netHistory: List<Float>,
     isPortrait: Boolean,
     onMediaCommand: (MediaCommandType) -> Unit,
-    onDismissNotification: (String) -> Unit,
     onClearAllNotifications: () -> Unit,
-    onTriggerQuickButton: (DeckButton) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val quickButtons = remember(deckConfig) {
-        deckConfig.pages.firstOrNull()?.buttons
-            ?.sortedBy { it.slotIndex }
-            ?.take(4)
-            .orEmpty()
-    }
-
     if (isPortrait) {
         Column(
             modifier = modifier
                 .fillMaxSize()
-                .padding(start = 22.dp, end = 22.dp, top = 52.dp, bottom = 14.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            FramelessClockWeatherHero(
-                weather = weatherState,
-                isPortrait = true,
-                showHourly = true
-            )
-
-            HorizontalDivider(thickness = 0.5.dp, color = HairlineColor)
-
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                BatteryStatusRow(metrics = metrics)
-                MinimalTelemetryStrip(metrics = metrics)
-            }
-
-            if (quickButtons.isNotEmpty()) {
-                HorizontalDivider(thickness = 0.5.dp, color = HairlineColor)
-                QuickDeckActionsRow(
-                    buttons = quickButtons,
-                    onTrigger = onTriggerQuickButton
-                )
-            }
-
-            HorizontalDivider(thickness = 0.5.dp, color = HairlineColor)
-
-            MinimalPomodoroRow()
-
-            HorizontalDivider(thickness = 0.5.dp, color = HairlineColor)
-
-            MinimalMediaSection(
-                mediaState = mediaState,
-                outputVolume = metrics.outputVolume,
-                isMicMuted = metrics.isMicMuted,
-                isPortrait = true,
-                onMediaCommand = onMediaCommand
-            )
-
-            HorizontalDivider(thickness = 0.5.dp, color = HairlineColor)
-
-            MinimalNotificationsSection(
-                notifications = notifications,
-                compact = true,
-                onDismiss = onDismissNotification,
-                onClearAll = onClearAllNotifications,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(144.dp)
-            )
-        }
-    } else {
-        Row(
-            modifier = modifier
-                .fillMaxSize()
-                .padding(horizontal = 22.dp, vertical = 18.dp),
-            horizontalArrangement = Arrangement.spacedBy(24.dp)
+                .padding(start = 14.dp, end = 14.dp, top = 46.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Column(
                 modifier = Modifier
-                    .weight(1.05f)
-                    .fillMaxHeight(),
-                verticalArrangement = Arrangement.SpaceBetween
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                FramelessClockWeatherHero(
-                    weather = weatherState,
-                    isPortrait = false,
-                    showHourly = false
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ClockDateCard(
+                        metrics = metrics,
+                        modifier = Modifier
+                            .weight(1.15f)
+                            .height(148.dp)
+                    )
+                    WeatherCompactCard(
+                        weather = weatherState,
+                        modifier = Modifier
+                            .weight(0.95f)
+                            .height(148.dp)
+                    )
+                }
 
-                HorizontalDivider(thickness = 0.5.dp, color = HairlineColor)
-
-                MinimalMediaSection(
+                MascotCompanionCard(
+                    metrics = metrics,
                     mediaState = mediaState,
-                    outputVolume = metrics.outputVolume,
-                    isMicMuted = metrics.isMicMuted,
-                    isPortrait = false,
-                    onMediaCommand = onMediaCommand
-                )
-            }
-
-            VerticalDivider(
-                thickness = 0.5.dp,
-                color = HairlineColor,
-                modifier = Modifier.padding(vertical = 4.dp)
-            )
-
-            Column(
-                modifier = Modifier
-                    .weight(0.95f)
-                    .fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                BatteryStatusRow(metrics = metrics)
-                MinimalTelemetryStrip(metrics = metrics)
-
-                HorizontalDivider(thickness = 0.5.dp, color = HairlineColor)
-
-                MinimalNotificationsSection(
-                    notifications = notifications,
-                    compact = false,
-                    onDismiss = onDismissNotification,
-                    onClearAll = onClearAllNotifications,
+                    notificationsCount = notificationsCount,
+                    onMediaCommand = onMediaCommand,
+                    onClearAllNotifications = onClearAllNotifications,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f)
+                        .height(220.dp)
+                )
+
+                HardwareTelemetryPanel(
+                    serverName = serverName,
+                    metrics = metrics,
+                    mediaState = mediaState,
+                    cpuHistory = cpuHistory,
+                    ramHistory = ramHistory,
+                    netHistory = netHistory,
+                    onMediaCommand = onMediaCommand,
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
+
+            MarketTickerStrip(items = tickerItems)
+        }
+    } else {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(start = 10.dp, end = 12.dp, top = 10.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // 3-Column Dashboard matching the reference layout on pure OLED black
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Column 1: Clock + Weather
+                Column(
+                    modifier = Modifier
+                        .weight(0.95f)
+                        .fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ClockDateCard(
+                        metrics = metrics,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1.05f)
+                    )
+                    WeatherCompactCard(
+                        weather = weatherState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(0.95f)
+                    )
+                }
+
+                // Column 2: Animated Royal Bear Mascot + Speech Bubble + "Dile algo..."
+                MascotCompanionCard(
+                    metrics = metrics,
+                    mediaState = mediaState,
+                    notificationsCount = notificationsCount,
+                    onMediaCommand = onMediaCommand,
+                    onClearAllNotifications = onClearAllNotifications,
+                    modifier = Modifier
+                        .weight(0.95f)
+                        .fillMaxHeight()
+                )
+
+                // Column 3: Hardware Telemetry (2 Circular Gauges + 2x2 Sparkline Grid)
+                HardwareTelemetryPanel(
+                    serverName = serverName,
+                    metrics = metrics,
+                    mediaState = mediaState,
+                    cpuHistory = cpuHistory,
+                    ramHistory = ramHistory,
+                    netHistory = netHistory,
+                    onMediaCommand = onMediaCommand,
+                    modifier = Modifier
+                        .weight(1.15f)
+                        .fillMaxHeight()
+                )
+            }
+
+            // Bottom Live Crypto Marquee Ticker
+            MarketTickerStrip(items = tickerItems)
         }
     }
 }
 
-/**
- * Scaled-up frameless OLED hero clock with date, current weather, and optional 4-hour forecast strip.
- */
 @Composable
-private fun FramelessClockWeatherHero(
-    weather: WeatherUiState,
-    isPortrait: Boolean,
-    showHourly: Boolean,
+private fun ClockDateCard(
+    metrics: SystemMetricsPayload,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var pixelBattery by remember { mutableIntStateOf(100) }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -255,421 +242,113 @@ private fun FramelessClockWeatherHero(
         }
     }
 
-    val date = remember(nowMs / 1000L) { Date(nowMs) }
-    val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
-    val dateFormatter = remember { SimpleDateFormat("EEEE, d MMM", Locale("es", "ES")) }
-
-    val timeStr = timeFormatter.format(date)
-    val dateStr = dateFormatter.format(date).replaceFirstChar { it.uppercase() }
-    val weatherIcon = remember(weather.weatherCode, weather.isDay) {
-        weatherCodeToIcon(weather.weatherCode, weather.isDay)
-    }
-
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Bottom
-        ) {
-            Text(
-                text = timeStr,
-                color = OledColors.TextPrimary,
-                fontSize = if (isPortrait) 86.sp else 80.sp,
-                fontWeight = FontWeight.ExtraLight,
-                letterSpacing = (-3.5).sp,
-                maxLines = 1
-            )
-
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = Modifier.padding(bottom = 12.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = weatherIcon,
-                        contentDescription = weather.conditionText,
-                        tint = OledColors.TextSecondary,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Text(
-                        text = weather.temperatureC?.let { "${it.roundToInt()}°" } ?: "--°",
-                        color = OledColors.TextPrimary,
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.Light
-                    )
-                }
-                Text(
-                    text = weather.conditionText,
-                    color = OledColors.TextTertiary,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = dateStr,
-                color = OledColors.TextSecondary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Normal
-            )
-            if (weather.highC != null && weather.lowC != null) {
-                Text(
-                    text = "${weather.lowC.roundToInt()}° / ${weather.highC.roundToInt()}°",
-                    color = OledColors.TextTertiary,
-                    fontSize = 11.sp
-                )
-            }
-        }
-
-        if (showHourly && weather.hourly.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(2.dp))
-            HourlyForecastStrip(points = weather.hourly)
-        }
-    }
-}
-
-@Composable
-private fun HourlyForecastStrip(points: List<HourlyWeatherPoint>) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        points.forEach { pt ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = pt.hourLabel,
-                    color = OledColors.TextTertiary,
-                    fontSize = 11.sp
-                )
-                Icon(
-                    imageVector = weatherCodeToIcon(pt.weatherCode, isDay = true),
-                    contentDescription = null,
-                    tint = OledColors.TextSecondary,
-                    modifier = Modifier.size(13.dp)
-                )
-                Text(
-                    text = "${pt.tempC.roundToInt()}°",
-                    color = OledColors.TextPrimary.copy(alpha = 0.85f),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Light
-                )
-            }
-        }
-    }
-}
-
-/**
- * Live MacBook + Pixel battery status row.
- */
-@Composable
-private fun BatteryStatusRow(metrics: SystemMetricsPayload) {
-    val context = LocalContext.current
-    var pixelBatteryPct by remember { mutableIntStateOf(100) }
-    var pixelCharging by remember { mutableStateOf(false) }
-
     LaunchedEffect(Unit) {
         while (true) {
             val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             if (intent != null) {
-                val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                val lvl = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
                 val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
-                if (level >= 0) {
-                    pixelBatteryPct = ((level * 100f) / scale).roundToInt().coerceIn(0, 100)
-                }
-                val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
-                pixelCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-                    status == BatteryManager.BATTERY_STATUS_FULL
+                if (lvl >= 0) pixelBattery = ((lvl * 100f) / scale).roundToInt().coerceIn(0, 100)
             }
             delay(30_000L)
         }
     }
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+    val date = remember(nowMs / 1000L) { Date(nowMs) }
+    val hmFormatter = remember { SimpleDateFormat("H:mm", Locale.getDefault()) }
+    val secFormatter = remember { SimpleDateFormat("ss", Locale.getDefault()) }
+    val dateFormatter = remember { SimpleDateFormat("EEEE, d 'de' MMMM 'de' yyyy", Locale("es", "ES")) }
+
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(OledColors.GlassSurface)
+            .border(0.75.dp, CardBorder, RoundedCornerShape(20.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.LaptopMac,
-                contentDescription = "Mac",
-                tint = OledColors.TextTertiary,
-                modifier = Modifier.size(14.dp)
-            )
-            val macText = metrics.batteryPercent?.let { "$it%" } ?: "AC"
-            val macCharging = metrics.isCharging == true
-            Text(
-                text = "Mac $macText",
-                color = OledColors.TextSecondary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Normal
-            )
-            if (macCharging) {
-                Icon(
-                    imageVector = Icons.Rounded.BatteryChargingFull,
-                    contentDescription = "Cargando",
-                    tint = OledColors.IosGreen,
-                    modifier = Modifier.size(13.dp)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = hmFormatter.format(date),
+                    color = OledColors.TextPrimary,
+                    fontSize = 46.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-1.5).sp,
+                    maxLines = 1
+                )
+                Text(
+                    text = secFormatter.format(date),
+                    color = OledColors.IosCyan,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(bottom = 8.dp)
                 )
             }
+
+            Text(
+                text = dateFormatter.format(date).replaceFirstChar { it.uppercase() },
+                color = OledColors.TextSecondary,
+                fontSize = 11.sp,
+                maxLines = 2,
+                lineHeight = 14.sp
+            )
         }
 
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFF10131A))
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Smartphone,
-                contentDescription = "Pixel",
-                tint = OledColors.TextTertiary,
-                modifier = Modifier.size(13.dp)
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Icon(Icons.Rounded.LaptopMac, contentDescription = null, tint = OledColors.IosCyan, modifier = Modifier.size(12.dp))
+                Text(
+                    text = metrics.batteryPercent?.let { "$it%" } ?: "AC",
+                    color = OledColors.TextPrimary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                if (metrics.isCharging == true) {
+                    Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null, tint = OledColors.IosGreen, modifier = Modifier.size(11.dp))
+                }
+            }
             Text(
-                text = "Pixel $pixelBatteryPct%",
-                color = OledColors.TextSecondary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Normal
-            )
-            Icon(
-                imageVector = if (pixelCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
-                contentDescription = null,
-                tint = if (pixelCharging) OledColors.IosGreen else OledColors.TextTertiary,
-                modifier = Modifier.size(13.dp)
+                text = "Pixel $pixelBattery%",
+                color = OledColors.TextTertiary,
+                fontSize = 10.sp
             )
         }
     }
 }
 
-/**
- * Razor-thin minimalist telemetry strip (CPU, RAM used/total, Temp).
- */
 @Composable
-private fun MinimalTelemetryStrip(
-    metrics: SystemMetricsPayload,
+private fun WeatherCompactCard(
+    weather: WeatherUiState,
     modifier: Modifier = Modifier
 ) {
-    val cpuFraction = (metrics.cpuPercent / 100.0).toFloat().coerceIn(0f, 1f)
-    val ramFraction = if (metrics.ramTotalGb > 0) {
-        (metrics.ramUsedGb / metrics.ramTotalGb).toFloat().coerceIn(0f, 1f)
-    } else 0f
-    val tempFraction = ((metrics.tempCelsius - 20.0) / 80.0).toFloat().coerceIn(0f, 1f)
-
-    val tempColor = when {
-        metrics.tempCelsius >= 80.0 -> OledColors.IosRed
-        metrics.tempCelsius >= 65.0 -> OledColors.IosOrange
+    val icon = remember(weather.weatherCode, weather.isDay) {
+        weatherCodeToIcon(weather.weatherCode, weather.isDay)
+    }
+    val tint = when {
+        weather.weatherCode == 0 && weather.isDay -> OledColors.IosOrange
+        weather.weatherCode in 51..82 -> OledColors.IosCyan
         else -> OledColors.TextPrimary
     }
 
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(18.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        MinimalMetricColumn(
-            label = "CPU",
-            value = "${metrics.cpuPercent.roundToInt()}%",
-            progress = cpuFraction,
-            accentColor = OledColors.IosCyan,
-            modifier = Modifier.weight(1f)
-        )
-        MinimalMetricColumn(
-            label = "RAM ${metrics.ramTotalGb.roundToInt()}G",
-            value = String.format(Locale.US, "%.1fG", metrics.ramUsedGb),
-            progress = ramFraction,
-            accentColor = OledColors.IosGreen,
-            modifier = Modifier.weight(1f)
-        )
-        MinimalMetricColumn(
-            label = "TEMP",
-            value = "${metrics.tempCelsius.roundToInt()}°",
-            progress = tempFraction,
-            accentColor = tempColor,
-            modifier = Modifier.weight(1f)
-        )
-    }
-}
-
-@Composable
-private fun MinimalMetricColumn(
-    label: String,
-    value: String,
-    progress: Float,
-    accentColor: Color,
-    modifier: Modifier = Modifier
-) {
-    val animated by animateFloatAsState(
-        targetValue = progress,
-        animationSpec = tween(durationMillis = 550),
-        label = "metric_$label"
-    )
-
     Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Bottom
-        ) {
-            Text(
-                text = label,
-                color = OledColors.TextTertiary,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Medium,
-                letterSpacing = 0.8.sp
-            )
-            Text(
-                text = value,
-                color = OledColors.TextPrimary,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Light
-            )
-        }
-        LinearProgressIndicator(
-            progress = { animated.coerceAtLeast(0.02f) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(2.5.dp)
-                .clip(CircleShape),
-            color = accentColor.copy(alpha = 0.85f),
-            trackColor = Color.White.copy(alpha = 0.07f)
-        )
-    }
-}
-
-/**
- * 4 favorite Stream Deck quick actions right inside StandBy for 1-tap desktop control.
- */
-@Composable
-private fun QuickDeckActionsRow(
-    buttons: List<DeckButton>,
-    onTrigger: (DeckButton) -> Unit
-) {
-    val haptic = LocalHapticFeedback.current
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        buttons.forEach { btn ->
-            val accent = remember(btn.accentColor) { parseHexColor(btn.accentColor) }
-            val decodedIcon by rememberDecodedBase64Bitmap(btn.iconBase64)
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(82.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF070709))
-                    .border(0.5.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
-                    .clickable {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onTrigger(btn)
-                    }
-                    .padding(horizontal = 6.dp, vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                when (btn.iconType) {
-                    DeckIconType.APP_ICON -> {
-                        if (decodedIcon != null) {
-                            Image(
-                                bitmap = decodedIcon!!,
-                                contentDescription = btn.label,
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                            )
-                        } else {
-                            Icon(
-                                imageVector = sfSymbolToVectorFallback(btn.iconName),
-                                contentDescription = btn.label,
-                                tint = accent,
-                                modifier = Modifier.size(26.dp)
-                            )
-                        }
-                    }
-                    DeckIconType.SF_SYMBOL -> {
-                        if (decodedIcon != null) {
-                            Image(
-                                bitmap = decodedIcon!!,
-                                contentDescription = btn.label,
-                                colorFilter = ColorFilter.tint(accent),
-                                modifier = Modifier.size(26.dp)
-                            )
-                        } else {
-                            Icon(
-                                imageVector = sfSymbolToVectorFallback(btn.iconName),
-                                contentDescription = btn.label,
-                                tint = accent,
-                                modifier = Modifier.size(26.dp)
-                            )
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = btn.label,
-                    color = OledColors.TextSecondary,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-/**
- * Ultra-minimalist 25:00 Pomodoro desk focus timer with 1-tap Play/Pause and Reset.
- */
-@Composable
-private fun MinimalPomodoroRow() {
-    val haptic = LocalHapticFeedback.current
-    var remainingSec by remember { mutableIntStateOf(POMODORO_DEFAULT_SECONDS) }
-    var isRunning by remember { mutableStateOf(false) }
-
-    LaunchedEffect(isRunning) {
-        while (isRunning && remainingSec > 0) {
-            delay(1_000L)
-            remainingSec -= 1
-            if (remainingSec == 0) {
-                isRunning = false
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            }
-        }
-    }
-
-    val mins = remainingSec / 60
-    val secs = remainingSec % 60
-    val formatted = String.format(Locale.US, "%02d:%02d", mins, secs)
-    val progress = 1f - (remainingSec.toFloat() / POMODORO_DEFAULT_SECONDS.toFloat())
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(OledColors.GlassSurface)
+            .border(0.75.dp, CardBorder, RoundedCornerShape(20.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.SpaceBetween
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -680,402 +359,235 @@ private fun MinimalPomodoroRow() {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Timer,
-                    contentDescription = "Pomodoro",
-                    tint = if (isRunning) OledColors.IosOrange else OledColors.TextTertiary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = if (isRunning) "Enfoque activo" else "Pomodoro",
-                    color = OledColors.TextSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Normal
-                )
+                Icon(imageVector = icon, contentDescription = weather.conditionText, tint = tint, modifier = Modifier.size(26.dp))
+                Column {
+                    Text(
+                        text = weather.temperatureC?.let { "${it.roundToInt()}°" } ?: "--°",
+                        color = OledColors.TextPrimary,
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-1).sp
+                    )
+                    Text(
+                        text = weather.conditionText,
+                        color = OledColors.TextSecondary,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+            Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = formatted,
-                    color = if (isRunning) OledColors.TextPrimary else OledColors.TextSecondary,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Light
+                    text = weather.locationLabel,
+                    color = OledColors.TextPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                BorderlessIconAction(
-                    icon = if (isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    description = if (isRunning) "Pausar Pomodoro" else "Iniciar Pomodoro",
-                    tint = if (isRunning) OledColors.IosOrange else OledColors.TextPrimary,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        if (remainingSec == 0) remainingSec = POMODORO_DEFAULT_SECONDS
-                        isRunning = !isRunning
-                    }
-                )
-                BorderlessIconAction(
-                    icon = Icons.Rounded.Refresh,
-                    description = "Reiniciar Pomodoro",
-                    tint = OledColors.TextTertiary,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        isRunning = false
-                        remainingSec = POMODORO_DEFAULT_SECONDS
-                    }
-                )
+                if (weather.highC != null && weather.lowC != null) {
+                    Text(
+                        text = "${weather.lowC.roundToInt()}° / ${weather.highC.roundToInt()}°",
+                        color = OledColors.TextTertiary,
+                        fontSize = 10.sp
+                    )
+                }
             }
         }
 
-        LinearProgressIndicator(
-            progress = { progress.coerceIn(0f, 1f) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.5.dp)
-                .clip(CircleShape),
-            color = if (isRunning) OledColors.IosOrange else OledColors.TextTertiary,
-            trackColor = Color.White.copy(alpha = 0.06f)
-        )
+        if (weather.hourly.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                weather.hourly.take(3).forEach { pt ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(pt.hourLabel, color = OledColors.TextTertiary, fontSize = 10.sp)
+                        Text("${pt.tempC.roundToInt()}°", color = OledColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+        }
     }
 }
 
 /**
- * Minimalist media & audio control section with track elapsed/total duration.
+ * Right-hand Hardware Telemetry Dashboard: Status header + 2 Circular Arc Gauges + 2×2 Live Sparkline Grid.
  */
 @Composable
-private fun MinimalMediaSection(
+private fun HardwareTelemetryPanel(
+    serverName: String,
+    metrics: SystemMetricsPayload,
     mediaState: MediaStatePayload,
-    outputVolume: Int,
-    isMicMuted: Boolean,
-    isPortrait: Boolean,
+    cpuHistory: List<Float>,
+    ramHistory: List<Float>,
+    netHistory: List<Float>,
     onMediaCommand: (MediaCommandType) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
-    val artworkBitmap by rememberDecodedBase64Bitmap(mediaState.artworkBase64)
-    val hasTrack = mediaState.track.isNotBlank()
+    val ramPct = if (metrics.ramTotalGb > 0) {
+        ((metrics.ramUsedGb / metrics.ramTotalGb) * 100.0).coerceIn(0.0, 100.0)
+    } else 0.0
+    val tempFraction = ((metrics.tempCelsius - 20.0) / 80.0).toFloat().coerceIn(0f, 1f)
 
-    var localProgressMs by remember(mediaState.track, mediaState.progressMs, mediaState.isPlaying) {
-        mutableLongStateOf(mediaState.progressMs)
-    }
-
-    LaunchedEffect(mediaState.isPlaying, mediaState.progressMs, mediaState.durationMs, mediaState.track) {
-        localProgressMs = mediaState.progressMs
-        if (mediaState.isPlaying && mediaState.durationMs > 0L) {
-            while (localProgressMs < mediaState.durationMs) {
-                delay(1_000L)
-                localProgressMs = (localProgressMs + 1_000L).coerceAtMost(mediaState.durationMs)
-            }
-        }
-    }
-
-    val progress = if (mediaState.durationMs > 0L) {
-        (localProgressMs.toFloat() / mediaState.durationMs.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
+    val (healthLabel, healthColor) = when {
+        metrics.tempCelsius >= 80.0 || metrics.cpuPercent >= 85.0 -> "Caliente" to OledColors.IosRed
+        metrics.tempCelsius >= 65.0 || metrics.cpuPercent >= 60.0 -> "Carga" to OledColors.IosOrange
+        else -> "Óptimo" to OledColors.IosGreen
     }
 
     Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(OledColors.GlassSurface)
+            .border(0.75.dp, CardBorder, RoundedCornerShape(20.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // Header: Hostname + Health Badge
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(if (isPortrait) 54.dp else 46.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(OledColors.GlassSurface),
-                contentAlignment = Alignment.Center
-            ) {
-                if (artworkBitmap != null) {
-                    Image(
-                        bitmap = artworkBitmap!!,
-                        contentDescription = mediaState.album,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.MusicNote,
-                        contentDescription = null,
-                        tint = OledColors.TextTertiary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = if (hasTrack) mediaState.track else "En reposo",
-                    color = OledColors.TextPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Normal,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = if (hasTrack) mediaState.artist else "Spotify · Apple Music",
-                    color = OledColors.TextTertiary,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
             Text(
-                text = "$outputVolume%",
-                color = OledColors.TextTertiary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Light
+                text = serverName.uppercase(),
+                color = OledColors.TextSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.8.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            LinearProgressIndicator(
-                progress = { progress },
+            Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp)
-                    .clip(CircleShape),
-                color = if (hasTrack) OledColors.TextPrimary.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.12f),
-                trackColor = Color.White.copy(alpha = 0.06f)
-            )
-            if (hasTrack && mediaState.durationMs > 0L) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = formatDurationMs(localProgressMs),
-                        color = OledColors.TextTertiary,
-                        fontSize = 10.sp
-                    )
-                    Text(
-                        text = formatDurationMs(mediaState.durationMs),
-                        color = OledColors.TextTertiary,
-                        fontSize = 10.sp
-                    )
-                }
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                BorderlessIconAction(
-                    icon = Icons.AutoMirrored.Rounded.VolumeDown,
-                    description = "Bajar volumen",
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onMediaCommand(MediaCommandType.VOL_DOWN)
-                    }
-                )
-                BorderlessIconAction(
-                    icon = Icons.AutoMirrored.Rounded.VolumeUp,
-                    description = "Subir volumen",
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onMediaCommand(MediaCommandType.VOL_UP)
-                    }
-                )
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(if (isMicMuted) OledColors.IosRed.copy(alpha = 0.22f) else Color.Transparent)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onMediaCommand(MediaCommandType.MUTE_MIC)
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isMicMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
-                        contentDescription = if (isMicMuted) "Activar micrófono" else "Silenciar micrófono",
-                        tint = if (isMicMuted) OledColors.IosRed else OledColors.TextSecondary,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                BorderlessIconAction(
-                    icon = Icons.Rounded.SkipPrevious,
-                    description = "Anterior",
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onMediaCommand(MediaCommandType.PREVIOUS)
-                    }
-                )
-                Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(CircleShape)
-                        .background(OledColors.TextPrimary)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onMediaCommand(MediaCommandType.PLAY_PAUSE)
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (mediaState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = "Play/Pause",
-                        tint = Color.Black,
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
-                BorderlessIconAction(
-                    icon = Icons.Rounded.SkipNext,
-                    description = "Siguiente",
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onMediaCommand(MediaCommandType.NEXT)
-                    }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun BorderlessIconAction(
-    icon: ImageVector,
-    description: String,
-    tint: Color = OledColors.TextSecondary,
-    onClick: () -> Unit
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    Box(
-        modifier = Modifier
-            .size(48.dp)
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = description,
-            tint = tint,
-            modifier = Modifier.size(24.dp)
-        )
-    }
-}
-
-/**
- * Clean hairline-separated notifications list with a one-tap "Borrar todo" action button.
- */
-@Composable
-private fun MinimalNotificationsSection(
-    notifications: List<MacNotificationPayload>,
-    compact: Boolean,
-    onDismiss: (String) -> Unit,
-    onClearAll: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val haptic = LocalHapticFeedback.current
-
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
+                    .clip(CircleShape)
+                    .background(healthColor.copy(alpha = 0.14f))
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(healthColor))
+                Text(healthLabel, color = healthColor, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        // Top Row: 2 Circular Arc Gauges (SoC Temp & RAM Usage)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ArcGaugeMetric(
+                progress = tempFraction,
+                ringColor = if (metrics.tempCelsius >= 75.0) OledColors.IosRed else OledColors.IosCyan,
+                centerText = "${metrics.tempCelsius.roundToInt()}°",
+                subText = "SoC · CPU ${metrics.cpuPercent.roundToInt()}%",
+                gaugeSize = 66.dp
+            )
+            ArcGaugeMetric(
+                progress = (ramPct / 100.0).toFloat(),
+                ringColor = OledColors.IosBlue,
+                centerText = "${ramPct.roundToInt()}%",
+                subText = String.format(Locale.US, "%.1f / %.0f GB", metrics.ramUsedGb, metrics.ramTotalGb),
+                gaugeSize = 66.dp
+            )
+        }
+
+        // Bottom 2×2 Mini Sparkline Cards
+        Column(
+            modifier = Modifier.weight(1f, fill = false),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = "Notificaciones",
-                    color = OledColors.TextSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium
+                SparklineMetricTile(
+                    title = "CPU",
+                    value = "${metrics.cpuPercent.roundToInt()}%",
+                    accent = OledColors.IosCyan,
+                    history = cpuHistory,
+                    maxValue = 100f,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(64.dp)
                 )
-                if (notifications.isNotEmpty()) {
-                    Text(
-                        text = "${notifications.size}",
-                        color = OledColors.TextTertiary,
-                        fontSize = 11.sp
-                    )
-                }
+                SparklineMetricTile(
+                    title = "RAM",
+                    value = "${ramPct.roundToInt()}%",
+                    accent = OledColors.IosPurple,
+                    history = ramHistory,
+                    maxValue = 100f,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(64.dp)
+                )
             }
 
-            if (notifications.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                NetworkMetricTile(
+                    rxKBps = metrics.netRxKBps,
+                    txKBps = metrics.netTxKBps,
+                    history = netHistory,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(64.dp)
+                )
+
+                // Quick Media & Mic tile
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(OledColors.GlassSurface)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onClearAll()
-                        }
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        .weight(1f)
+                        .height(64.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF0E1117))
+                        .border(0.5.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteSweep,
-                        contentDescription = "Borrar todas las notificaciones",
-                        tint = OledColors.TextSecondary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "Borrar todo",
-                        color = OledColors.TextSecondary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-        }
-
-        if (notifications.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Sin notificaciones",
-                    color = OledColors.TextTertiary.copy(alpha = 0.7f),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Light
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize()
-            ) {
-                itemsIndexed(notifications, key = { _, item -> item.id }) { index, item ->
-                    MinimalNotificationRow(
-                        notification = item,
-                        compact = compact,
-                        onDismiss = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onDismiss(item.id)
-                        }
-                    )
-                    if (index < notifications.lastIndex) {
-                        HorizontalDivider(
-                            thickness = 0.5.dp,
-                            color = HairlineColor
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(OledColors.IosCyan.copy(alpha = 0.16f))
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onMediaCommand(MediaCommandType.PLAY_PAUSE)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (mediaState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = "Play/Pause",
+                            tint = OledColors.IosCyan,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(if (metrics.isMicMuted) OledColors.IosRed.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.06f))
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onMediaCommand(MediaCommandType.MUTE_MIC)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (metrics.isMicMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                            contentDescription = "Mic",
+                            tint = if (metrics.isMicMuted) OledColors.IosRed else OledColors.TextSecondary,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -1085,100 +597,245 @@ private fun MinimalNotificationsSection(
 }
 
 @Composable
-private fun MinimalNotificationRow(
-    notification: MacNotificationPayload,
-    compact: Boolean,
-    onDismiss: () -> Unit
+private fun ArcGaugeMetric(
+    progress: Float,
+    ringColor: Color,
+    centerText: String,
+    subText: String,
+    gaugeSize: Dp
 ) {
-    val iconBitmap by rememberDecodedBase64Bitmap(notification.appIconBase64)
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = if (compact) 7.dp else 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically
+    val animated by animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 550),
+        label = "arc_$subText"
+    )
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .clip(RoundedCornerShape(7.dp))
-                .background(OledColors.GlassSurface),
-            contentAlignment = Alignment.Center
-        ) {
-            if (iconBitmap != null) {
-                Image(
-                    bitmap = iconBitmap!!,
-                    contentDescription = notification.appName,
-                    modifier = Modifier.fillMaxSize()
+        Box(modifier = Modifier.size(gaugeSize), contentAlignment = Alignment.Center) {
+            Canvas(modifier = Modifier.fillMaxSize().padding(3.dp)) {
+                val stroke = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round)
+                drawArc(
+                    color = Color.White.copy(alpha = 0.08f),
+                    startAngle = 135f,
+                    sweepAngle = 270f,
+                    useCenter = false,
+                    style = stroke
                 )
-            } else {
-                Icon(
-                    imageVector = Icons.Rounded.NotificationsNone,
-                    contentDescription = null,
-                    tint = OledColors.TextTertiary,
-                    modifier = Modifier.size(15.dp)
+                drawArc(
+                    color = ringColor,
+                    startAngle = 135f,
+                    sweepAngle = 270f * animated.coerceAtLeast(0.04f),
+                    useCenter = false,
+                    style = stroke
                 )
             }
+            Text(
+                text = centerText,
+                color = OledColors.TextPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold
+            )
         }
+        Text(text = subText, color = OledColors.TextTertiary, fontSize = 9.sp, maxLines = 1)
+    }
+}
 
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(1.dp)
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = notification.appName,
-                    color = OledColors.TextTertiary,
-                    fontSize = 11.sp,
-                    maxLines = 1
-                )
-                Text(
-                    text = notification.title,
-                    color = OledColors.TextPrimary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Normal,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (notification.body.isNotBlank()) {
-                Text(
-                    text = notification.body,
-                    color = OledColors.TextSecondary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Light,
-                    maxLines = if (compact) 1 else 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        val interactionSource = remember { MutableInteractionSource() }
-        Box(
+@Composable
+private fun SparklineMetricTile(
+    title: String,
+    value: String,
+    accent: Color,
+    history: List<Float>,
+    maxValue: Float,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF0E1117))
+            .border(0.5.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 10.dp, vertical = 7.dp)
+    ) {
+        SparklineCanvas(
+            values = history,
+            maxValue = maxValue,
+            color = accent,
             modifier = Modifier
-                .size(44.dp)
-                .clickable(interactionSource = interactionSource, indication = null, onClick = onDismiss),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Close,
-                contentDescription = "Descartar",
-                tint = OledColors.TextTertiary,
-                modifier = Modifier.size(18.dp)
+                .fillMaxWidth()
+                .height(28.dp)
+                .align(Alignment.BottomCenter)
+        )
+        Column(modifier = Modifier.align(Alignment.TopStart)) {
+            Text(title, color = OledColors.TextTertiary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            Text(value, color = OledColors.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+private fun NetworkMetricTile(
+    rxKBps: Double,
+    txKBps: Double,
+    history: List<Float>,
+    modifier: Modifier = Modifier
+) {
+    val peak = (history.maxOrNull() ?: 100f).coerceAtLeast(100f)
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF0E1117))
+            .border(0.5.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 10.dp, vertical = 7.dp)
+    ) {
+        SparklineCanvas(
+            values = history,
+            maxValue = peak,
+            color = OledColors.IosGreen,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(22.dp)
+                .align(Alignment.BottomCenter)
+        )
+        Column(modifier = Modifier.align(Alignment.TopStart)) {
+            Text("RED", color = OledColors.TextTertiary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            Text(
+                text = "↓ ${formatRate(rxKBps)}",
+                color = OledColors.IosCyan,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1
+            )
+            Text(
+                text = "↑ ${formatRate(txKBps)}",
+                color = OledColors.IosGreen,
+                fontSize = 10.sp,
+                maxLines = 1
             )
         }
     }
 }
 
-private fun formatDurationMs(ms: Long): String {
-    val totalSec = (ms / 1_000L).coerceAtLeast(0L)
-    val mins = totalSec / 60L
-    val secs = totalSec % 60L
-    return String.format(Locale.US, "%d:%02d", mins, secs)
+@Composable
+private fun SparklineCanvas(
+    values: List<Float>,
+    maxValue: Float,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        if (values.size < 2 || maxValue <= 0f) return@Canvas
+        val stepX = size.width / (values.size - 1).coerceAtLeast(1)
+        val linePath = Path()
+        val fillPath = Path()
+
+        values.forEachIndexed { idx, v ->
+            val x = idx * stepX
+            val norm = (v / maxValue).coerceIn(0f, 1f)
+            val y = size.height - (norm * size.height * 0.88f) - 2f
+            if (idx == 0) {
+                linePath.moveTo(x, y)
+                fillPath.moveTo(x, size.height)
+                fillPath.lineTo(x, y)
+            } else {
+                linePath.lineTo(x, y)
+                fillPath.lineTo(x, y)
+            }
+        }
+        fillPath.lineTo(size.width, size.height)
+        fillPath.close()
+
+        drawPath(
+            path = fillPath,
+            brush = Brush.verticalGradient(
+                colors = listOf(color.copy(alpha = 0.28f), Color.Transparent)
+            )
+        )
+        drawPath(
+            path = linePath,
+            color = color.copy(alpha = 0.85f),
+            style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+        )
+    }
+}
+
+/**
+ * Sleek OLED bottom scrolling market ticker (BTC, ETH, SOL, BNB, XRP, DOGE).
+ */
+@Composable
+private fun MarketTickerStrip(
+    items: List<MarketTickerItem>,
+    modifier: Modifier = Modifier
+) {
+    val displayItems = items.ifEmpty {
+        listOf(
+            MarketTickerItem("BTC", 0.0, 0.0),
+            MarketTickerItem("ETH", 0.0, 0.0),
+            MarketTickerItem("SOL", 0.0, 0.0),
+            MarketTickerItem("BNB", 0.0, 0.0),
+            MarketTickerItem("XRP", 0.0, 0.0),
+            MarketTickerItem("DOGE", 0.0, 0.0)
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(32.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(OledColors.GlassSurface)
+            .border(0.5.dp, CardBorder, RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .basicMarquee(iterations = Int.MAX_VALUE, velocity = 36.dp),
+            horizontalArrangement = Arrangement.spacedBy(22.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            displayItems.forEach { quote ->
+                val isUp = quote.change24hPercent >= 0.0
+                val changeColor = if (isUp) OledColors.IosGreen else OledColors.IosRed
+                val priceStr = when {
+                    quote.priceUsd <= 0.0 -> "--"
+                    quote.priceUsd >= 1000.0 -> String.format(Locale.US, "$%,.0f", quote.priceUsd)
+                    quote.priceUsd >= 1.0 -> String.format(Locale.US, "$%.2f", quote.priceUsd)
+                    else -> String.format(Locale.US, "$%.4f", quote.priceUsd)
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(quote.symbol, color = OledColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text(priceStr, color = OledColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    if (quote.priceUsd > 0.0) {
+                        Icon(
+                            imageVector = if (isUp) Icons.Rounded.ArrowDropUp else Icons.Rounded.ArrowDropDown,
+                            contentDescription = null,
+                            tint = changeColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = String.format(Locale.US, "%.2f%%", abs(quote.change24hPercent)),
+                            color = changeColor,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatRate(kbps: Double): String = if (kbps >= 1024.0) {
+    String.format(Locale.US, "%.1f MB/s", kbps / 1024.0)
+} else {
+    String.format(Locale.US, "%.0f KB/s", kbps)
 }
 
 private fun weatherCodeToIcon(code: Int, isDay: Boolean): ImageVector = when (code) {

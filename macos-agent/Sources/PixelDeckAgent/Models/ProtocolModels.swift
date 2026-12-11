@@ -137,6 +137,8 @@ struct SystemMetricsPayload: Codable, Sendable, Equatable {
     let isMicMuted: Bool
     let batteryPercent: Int?
     let isCharging: Bool?
+    let netRxKBps: Double
+    let netTxKBps: Double
 
     init(
         cpuPercent: Double,
@@ -146,7 +148,9 @@ struct SystemMetricsPayload: Codable, Sendable, Equatable {
         outputVolume: Int = 50,
         isMicMuted: Bool = false,
         batteryPercent: Int? = nil,
-        isCharging: Bool? = nil
+        isCharging: Bool? = nil,
+        netRxKBps: Double = 0.0,
+        netTxKBps: Double = 0.0
     ) {
         self.cpuPercent = cpuPercent
         self.ramUsedGb = ramUsedGb
@@ -156,6 +160,8 @@ struct SystemMetricsPayload: Codable, Sendable, Equatable {
         self.isMicMuted = isMicMuted
         self.batteryPercent = batteryPercent
         self.isCharging = isCharging
+        self.netRxKBps = netRxKBps
+        self.netTxKBps = netTxKBps
     }
 
     static let zero = SystemMetricsPayload(
@@ -166,7 +172,9 @@ struct SystemMetricsPayload: Codable, Sendable, Equatable {
         outputVolume: 50,
         isMicMuted: false,
         batteryPercent: nil,
-        isCharging: nil
+        isCharging: nil,
+        netRxKBps: 0,
+        netTxKBps: 0
     )
 }
 

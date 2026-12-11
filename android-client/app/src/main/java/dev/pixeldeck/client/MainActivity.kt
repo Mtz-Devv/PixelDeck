@@ -35,6 +35,7 @@ import dev.pixeldeck.client.ui.components.BottomNavBar
 import dev.pixeldeck.client.ui.components.DeckTab
 import dev.pixeldeck.client.ui.components.PairingOverlay
 import dev.pixeldeck.client.ui.components.SidebarRail
+import dev.pixeldeck.client.ui.screens.MediaNotifScreen
 import dev.pixeldeck.client.ui.screens.NightModeScreen
 import dev.pixeldeck.client.ui.screens.StandByScreen
 import dev.pixeldeck.client.ui.screens.StreamDeckScreen
@@ -110,6 +111,10 @@ private fun PixelDeckRootScreen(
     val selectedTab by viewModel.selectedTab.collectAsState()
     val showConnectionOverlay by viewModel.showConnectionOverlay.collectAsState()
     val weatherState by viewModel.weatherState.collectAsState()
+    val tickerItems by viewModel.tickerItems.collectAsState()
+    val cpuHistory by viewModel.cpuHistory.collectAsState()
+    val ramHistory by viewModel.ramHistory.collectAsState()
+    val netHistory by viewModel.netHistory.collectAsState()
 
     var dismissedPairingPrompt by remember { mutableStateOf(false) }
 
@@ -125,6 +130,7 @@ private fun PixelDeckRootScreen(
 
     val mustShowPairing = connectionState is ConnectionUiState.PairingRequired && !dismissedPairingPrompt
     val maxShift = if (selectedTab == DeckTab.NIGHT_MODE) 8.dp else 4.dp
+    val connectedServerName = (connectionState as? ConnectionUiState.Connected)?.serverName ?: "MACBOOK"
 
     val (shiftX, shiftY) = rememberOledPixelShift(
         maxShiftDp = maxShift,
@@ -142,16 +148,18 @@ private fun PixelDeckRootScreen(
             Box(modifier = contentModifier) {
                 when (selectedTab) {
                     DeckTab.STANDBY -> StandByScreen(
+                        serverName = connectedServerName,
                         metrics = systemMetrics,
                         mediaState = mediaState,
-                        notifications = notifications,
+                        notificationsCount = notifications.size,
                         weatherState = weatherState,
-                        deckConfig = deckConfig,
+                        tickerItems = tickerItems,
+                        cpuHistory = cpuHistory,
+                        ramHistory = ramHistory,
+                        netHistory = netHistory,
                         isPortrait = isPortrait,
                         onMediaCommand = { viewModel.deckClient.sendMediaCommand(it) },
-                        onDismissNotification = { viewModel.deckClient.dismissNotification(it) },
-                        onClearAllNotifications = { viewModel.deckClient.dismissAllNotifications() },
-                        onTriggerQuickButton = { viewModel.deckClient.executeDeckButton(it.id) }
+                        onClearAllNotifications = { viewModel.deckClient.dismissAllNotifications() }
                     )
 
                     DeckTab.STREAM_DECK -> StreamDeckScreen(
@@ -159,6 +167,16 @@ private fun PixelDeckRootScreen(
                         actionAcks = viewModel.deckClient.actionAcks,
                         isPortrait = isPortrait,
                         onTriggerButton = { viewModel.deckClient.executeDeckButton(it.id) }
+                    )
+
+                    DeckTab.MEDIA_NOTIF -> MediaNotifScreen(
+                        metrics = systemMetrics,
+                        mediaState = mediaState,
+                        notifications = notifications,
+                        isPortrait = isPortrait,
+                        onMediaCommand = { viewModel.deckClient.sendMediaCommand(it) },
+                        onDismissNotification = { viewModel.deckClient.dismissNotification(it) },
+                        onClearAllNotifications = { viewModel.deckClient.dismissAllNotifications() }
                     )
 
                     DeckTab.NIGHT_MODE -> NightModeScreen(
@@ -184,6 +202,7 @@ private fun PixelDeckRootScreen(
                 BottomNavBar(
                     selectedTab = selectedTab,
                     connectionState = connectionState,
+                    unreadNotificationsCount = notifications.size,
                     onSelectTab = { viewModel.selectTab(it, fromUser = true) },
                     onConnectionIndicatorClick = { viewModel.setConnectionOverlayVisible(true) }
                 )
@@ -198,6 +217,7 @@ private fun PixelDeckRootScreen(
                 SidebarRail(
                     selectedTab = selectedTab,
                     connectionState = connectionState,
+                    unreadNotificationsCount = notifications.size,
                     onSelectTab = { viewModel.selectTab(it, fromUser = true) },
                     onConnectionIndicatorClick = { viewModel.setConnectionOverlayVisible(true) }
                 )

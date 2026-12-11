@@ -21,10 +21,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.VerticalDivider
@@ -45,16 +47,15 @@ import dev.pixeldeck.client.ui.theme.OledColors
 enum class DeckTab {
     STANDBY,
     STREAM_DECK,
+    MEDIA_NOTIF,
     NIGHT_MODE
 }
 
-/**
- * Ultra-minimalist left navigation rail for landscape orientation (pure black, zero chrome).
- */
 @Composable
 fun SidebarRail(
     selectedTab: DeckTab,
     connectionState: ConnectionUiState,
+    unreadNotificationsCount: Int,
     onSelectTab: (DeckTab) -> Unit,
     onConnectionIndicatorClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -66,9 +67,9 @@ fun SidebarRail(
         Column(
             modifier = Modifier
                 .fillMaxHeight()
-                .width(66.dp)
+                .width(64.dp)
                 .background(OledColors.PureBlack)
-                .padding(vertical = 18.dp),
+                .padding(vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
@@ -82,15 +83,15 @@ fun SidebarRail(
             )
 
             Column(
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 MinimalNavItem(
-                    icon = Icons.Rounded.Dashboard,
-                    contentDescription = "StandBy",
+                    icon = Icons.Rounded.Home,
+                    contentDescription = "Dashboard",
                     selected = selectedTab == DeckTab.STANDBY,
                     dimmedForNight = isNightMode,
-                    verticalIndicator = true,
+                    showBadge = false,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSelectTab(DeckTab.STANDBY)
@@ -101,10 +102,21 @@ fun SidebarRail(
                     contentDescription = "Stream Deck",
                     selected = selectedTab == DeckTab.STREAM_DECK,
                     dimmedForNight = isNightMode,
-                    verticalIndicator = true,
+                    showBadge = false,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSelectTab(DeckTab.STREAM_DECK)
+                    }
+                )
+                MinimalNavItem(
+                    icon = Icons.Rounded.Notifications,
+                    contentDescription = "Media y Notificaciones",
+                    selected = selectedTab == DeckTab.MEDIA_NOTIF,
+                    dimmedForNight = isNightMode,
+                    showBadge = unreadNotificationsCount > 0,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectTab(DeckTab.MEDIA_NOTIF)
                     }
                 )
                 MinimalNavItem(
@@ -112,7 +124,7 @@ fun SidebarRail(
                     contentDescription = "Modo Noche",
                     selected = selectedTab == DeckTab.NIGHT_MODE,
                     dimmedForNight = isNightMode,
-                    verticalIndicator = true,
+                    showBadge = false,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSelectTab(DeckTab.NIGHT_MODE)
@@ -120,25 +132,20 @@ fun SidebarRail(
                 )
             }
 
-            Spacer(modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.size(12.dp))
         }
 
         if (!isNightMode) {
-            VerticalDivider(
-                thickness = 0.5.dp,
-                color = Color.White.copy(alpha = 0.06f)
-            )
+            VerticalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.06f))
         }
     }
 }
 
-/**
- * Ultra-minimalist bottom navigation bar for portrait orientation.
- */
 @Composable
 fun BottomNavBar(
     selectedTab: DeckTab,
     connectionState: ConnectionUiState,
+    unreadNotificationsCount: Int,
     onSelectTab: (DeckTab) -> Unit,
     onConnectionIndicatorClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -152,16 +159,13 @@ fun BottomNavBar(
             .background(OledColors.PureBlack)
     ) {
         if (!isNightMode) {
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = Color.White.copy(alpha = 0.06f)
-            )
+            HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.06f))
         }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(68.dp)
-                .padding(horizontal = 20.dp),
+                .height(66.dp)
+                .padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -175,15 +179,15 @@ fun BottomNavBar(
             )
 
             Row(
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 MinimalNavItem(
-                    icon = Icons.Rounded.Dashboard,
-                    contentDescription = "StandBy",
+                    icon = Icons.Rounded.Home,
+                    contentDescription = "Dashboard",
                     selected = selectedTab == DeckTab.STANDBY,
                     dimmedForNight = isNightMode,
-                    verticalIndicator = false,
+                    showBadge = false,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSelectTab(DeckTab.STANDBY)
@@ -194,10 +198,21 @@ fun BottomNavBar(
                     contentDescription = "Stream Deck",
                     selected = selectedTab == DeckTab.STREAM_DECK,
                     dimmedForNight = isNightMode,
-                    verticalIndicator = false,
+                    showBadge = false,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSelectTab(DeckTab.STREAM_DECK)
+                    }
+                )
+                MinimalNavItem(
+                    icon = Icons.Rounded.Notifications,
+                    contentDescription = "Media y Notificaciones",
+                    selected = selectedTab == DeckTab.MEDIA_NOTIF,
+                    dimmedForNight = isNightMode,
+                    showBadge = unreadNotificationsCount > 0,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectTab(DeckTab.MEDIA_NOTIF)
                     }
                 )
                 MinimalNavItem(
@@ -205,7 +220,7 @@ fun BottomNavBar(
                     contentDescription = "Modo Noche",
                     selected = selectedTab == DeckTab.NIGHT_MODE,
                     dimmedForNight = isNightMode,
-                    verticalIndicator = false,
+                    showBadge = false,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSelectTab(DeckTab.NIGHT_MODE)
@@ -252,6 +267,8 @@ private fun MinimalConnectionDot(
     Box(
         modifier = Modifier
             .size(48.dp)
+            .clip(CircleShape)
+            .background(if (isNightMode) Color.Transparent else OledColors.GlassSurface)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -273,68 +290,45 @@ private fun MinimalNavItem(
     contentDescription: String,
     selected: Boolean,
     dimmedForNight: Boolean,
-    verticalIndicator: Boolean,
+    showBadge: Boolean,
     onClick: () -> Unit
 ) {
     val tint = when {
-        dimmedForNight && selected -> OledColors.NightRed.copy(alpha = 0.7f)
-        dimmedForNight -> OledColors.NightRed.copy(alpha = 0.18f)
-        selected -> OledColors.TextPrimary
-        else -> OledColors.TextTertiary.copy(alpha = 0.7f)
+        dimmedForNight && selected -> OledColors.NightRed.copy(alpha = 0.72f)
+        dimmedForNight -> OledColors.NightRed.copy(alpha = 0.2f)
+        selected -> OledColors.IosCyan
+        else -> OledColors.TextTertiary.copy(alpha = 0.8f)
+    }
+
+    val bg = when {
+        dimmedForNight && selected -> OledColors.NightRed.copy(alpha = 0.14f)
+        !dimmedForNight && selected -> OledColors.IosCyan.copy(alpha = 0.14f)
+        else -> Color.Transparent
     }
 
     val interactionSource = remember { MutableInteractionSource() }
-
-    if (verticalIndicator) {
-        Row(
-            modifier = Modifier
-                .size(52.dp)
-                .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = tint,
-                modifier = Modifier.size(26.dp)
-            )
-            if (selected) {
-                Spacer(modifier = Modifier.width(4.dp))
-                Box(
-                    modifier = Modifier
-                        .size(4.dp)
-                        .clip(CircleShape)
-                        .background(if (dimmedForNight) OledColors.NightRed.copy(alpha = 0.6f) else OledColors.TextPrimary)
-                )
-            }
-        }
-    } else {
-        Column(
-            modifier = Modifier
-                .size(52.dp)
-                .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = tint,
-                modifier = Modifier.size(26.dp)
-            )
-            Spacer(modifier = Modifier.height(5.dp))
+    Box(
+        modifier = Modifier
+            .size(50.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(bg)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(25.dp)
+        )
+        if (showBadge && !dimmedForNight) {
             Box(
                 modifier = Modifier
-                    .size(4.dp)
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp)
+                    .size(7.dp)
                     .clip(CircleShape)
-                    .background(
-                        when {
-                            !selected -> Color.Transparent
-                            dimmedForNight -> OledColors.NightRed.copy(alpha = 0.6f)
-                            else -> OledColors.TextPrimary
-                        }
-                    )
+                    .background(OledColors.IosRed)
             )
         }
     }

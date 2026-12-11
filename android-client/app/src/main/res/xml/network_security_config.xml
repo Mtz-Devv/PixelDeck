@@ -10,5 +10,6 @@
     <domain-config cleartextTrafficPermitted="false">
         <domain includeSubdomains="true">open-meteo.com</domain>
         <domain includeSubdomains="true">geojs.io</domain>
+        <domain includeSubdomains="true">coingecko.com</domain>
     </domain-config>
 </network-security-config>

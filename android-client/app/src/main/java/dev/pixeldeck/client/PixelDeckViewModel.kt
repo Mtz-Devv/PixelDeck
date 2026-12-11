@@ -8,6 +8,8 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import dev.pixeldeck.client.data.MarketTickerItem
+import dev.pixeldeck.client.data.MarketTickerRepository
 import dev.pixeldeck.client.data.TokenStore
 import dev.pixeldeck.client.data.WeatherRepository
 import dev.pixeldeck.client.data.WeatherUiState
@@ -32,6 +34,7 @@ class PixelDeckViewModel(application: Application) : AndroidViewModel(applicatio
     val discoveryManager = NsdDiscoveryManager(application.applicationContext)
     val deckClient = PixelDeckClient(tokenStore)
     private val weatherRepository = WeatherRepository(application.applicationContext)
+    private val marketTickerRepository = MarketTickerRepository()
 
     private val sensorManager = application.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
     private val lightSensor: Sensor? = sensorManager?.getDefaultSensor(Sensor.TYPE_LIGHT)
@@ -44,6 +47,18 @@ class PixelDeckViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _weatherState = MutableStateFlow(WeatherUiState())
     val weatherState: StateFlow<WeatherUiState> = _weatherState.asStateFlow()
+
+    private val _tickerItems = MutableStateFlow<List<MarketTickerItem>>(emptyList())
+    val tickerItems: StateFlow<List<MarketTickerItem>> = _tickerItems.asStateFlow()
+
+    private val _cpuHistory = MutableStateFlow(List(20) { 0f })
+    val cpuHistory: StateFlow<List<Float>> = _cpuHistory.asStateFlow()
+
+    private val _ramHistory = MutableStateFlow(List(20) { 0f })
+    val ramHistory: StateFlow<List<Float>> = _ramHistory.asStateFlow()
+
+    private val _netHistory = MutableStateFlow(List(20) { 0f })
+    val netHistory: StateFlow<List<Float>> = _netHistory.asStateFlow()
 
     // Tracks whether Night Mode was entered automatically via dark ambient light (so room brightening exits cleanly)
     private var autoEnteredNightMode = false
@@ -100,6 +115,29 @@ class PixelDeckViewModel(application: Application) : AndroidViewModel(applicatio
             while (isActive) {
                 _weatherState.value = weatherRepository.fetchCurrentWeather()
                 delay(15 * 60 * 1_000L)
+            }
+        }
+
+        // Periodic live crypto market ticker every 60 seconds
+        viewModelScope.launch {
+            while (isActive) {
+                marketTickerRepository.fetchQuotes()?.let { quotes ->
+                    _tickerItems.value = quotes
+                }
+                delay(60_000L)
+            }
+        }
+
+        // Collect rolling sparkline histories for CPU, RAM %, and Network throughput
+        viewModelScope.launch {
+            deckClient.systemMetrics.collect { m ->
+                val cpuVal = m.cpuPercent.toFloat().coerceIn(0f, 100f)
+                val ramPct = if (m.ramTotalGb > 0) ((m.ramUsedGb / m.ramTotalGb) * 100.0).toFloat().coerceIn(0f, 100f) else 0f
+                val netKB = (m.netRxKBps + m.netTxKBps).toFloat().coerceAtLeast(0f)
+
+                _cpuHistory.value = (_cpuHistory.value.drop(1) + cpuVal)
+                _ramHistory.value = (_ramHistory.value.drop(1) + ramPct)
+                _netHistory.value = (_netHistory.value.drop(1) + netKB)
             }
         }
     }

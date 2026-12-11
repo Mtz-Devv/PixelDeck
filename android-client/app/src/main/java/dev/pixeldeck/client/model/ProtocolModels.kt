@@ -121,7 +121,9 @@ data class SystemMetricsPayload(
     val outputVolume: Int = 50,
     val isMicMuted: Boolean = false,
     val batteryPercent: Int? = null,
-    val isCharging: Boolean? = null
+    val isCharging: Boolean? = null,
+    val netRxKBps: Double = 0.0,
+    val netTxKBps: Double = 0.0
 )
 
 @Serializable

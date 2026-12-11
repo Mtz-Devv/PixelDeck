@@ -16,6 +16,10 @@ final class SystemTelemetryService: @unchecked Sendable {
     private var prevNice: UInt32 = 0
     private var hasPreviousCPUSample = false
 
+    private var prevNetRxBytes: UInt64 = 0
+    private var prevNetTxBytes: UInt64 = 0
+    private var prevNetSampleTime: Date?
+
     private let thermalReader = AppleSiliconThermalReader()
     private let audioService: SystemAudioService
     private let onUpdate: @Sendable (SystemMetricsPayload) -> Void
@@ -89,6 +93,7 @@ final class SystemTelemetryService: @unchecked Sendable {
         let temp = thermalReader.readTemperatureCelsius(cpuFallbackLoad: cpu)
         let audio = audioService.readSnapshot()
         let (batteryPct, charging) = readBatteryStatus()
+        let (rxKBps, txKBps) = readNetworkKBps()
 
         return SystemMetricsPayload(
             cpuPercent: (cpu * 10.0).rounded() / 10.0,
@@ -98,8 +103,48 @@ final class SystemTelemetryService: @unchecked Sendable {
             outputVolume: audio.outputVolume,
             isMicMuted: audio.isMicMuted,
             batteryPercent: batteryPct,
-            isCharging: charging
+            isCharging: charging,
+            netRxKBps: (rxKBps * 10.0).rounded() / 10.0,
+            netTxKBps: (txKBps * 10.0).rounded() / 10.0
         )
+    }
+
+    private func readNetworkKBps() -> (rxKBps: Double, txKBps: Double) {
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return (0, 0) }
+        defer { freeifaddrs(ifaddr) }
+
+        var totalRx: UInt64 = 0
+        var totalTx: UInt64 = 0
+        var ptr: UnsafeMutablePointer<ifaddrs>? = first
+        while let current = ptr {
+            let iface = current.pointee
+            if let addr = iface.ifa_addr, addr.pointee.sa_family == UInt8(AF_LINK),
+               let rawData = iface.ifa_data {
+                let name = String(cString: iface.ifa_name)
+                if name.hasPrefix("en") {
+                    let netData = rawData.assumingMemoryBound(to: if_data.self).pointee
+                    totalRx &+= UInt64(netData.ifi_ibytes)
+                    totalTx &+= UInt64(netData.ifi_obytes)
+                }
+            }
+            ptr = iface.ifa_next
+        }
+
+        let now = Date()
+        defer {
+            prevNetRxBytes = totalRx
+            prevNetTxBytes = totalTx
+            prevNetSampleTime = now
+        }
+
+        guard let prevTime = prevNetSampleTime else { return (0, 0) }
+        let dt = now.timeIntervalSince(prevTime)
+        guard dt > 0.1 else { return (0, 0) }
+
+        let rxDiff = totalRx >= prevNetRxBytes ? Double(totalRx - prevNetRxBytes) : 0
+        let txDiff = totalTx >= prevNetTxBytes ? Double(totalTx - prevNetTxBytes) : 0
+        return ((rxDiff / 1024.0) / dt, (txDiff / 1024.0) / dt)
     }
 
     private func readBatteryStatus() -> (percent: Int?, isCharging: Bool?) {
