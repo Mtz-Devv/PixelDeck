@@ -151,7 +151,7 @@ private fun PixelDeckRootScreen(
                         serverName = connectedServerName,
                         metrics = systemMetrics,
                         mediaState = mediaState,
-                        notificationsCount = notifications.size,
+                        deckConfig = deckConfig,
                         weatherState = weatherState,
                         tickerItems = tickerItems,
                         cpuHistory = cpuHistory,
@@ -159,7 +159,7 @@ private fun PixelDeckRootScreen(
                         netHistory = netHistory,
                         isPortrait = isPortrait,
                         onMediaCommand = { viewModel.deckClient.sendMediaCommand(it) },
-                        onClearAllNotifications = { viewModel.deckClient.dismissAllNotifications() }
+                        onTriggerQuickButton = { viewModel.deckClient.executeDeckButton(it.id) }
                     )
 
                     DeckTab.STREAM_DECK -> StreamDeckScreen(

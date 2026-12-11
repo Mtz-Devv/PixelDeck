@@ -33,12 +33,12 @@ import androidx.compose.material.icons.rounded.ArrowDropUp
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.LaptopMac
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.MicOff
-import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Thunderstorm
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.WbCloudy
 import androidx.compose.material.icons.rounded.WbSunny
@@ -72,10 +72,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.pixeldeck.client.data.MarketTickerItem
 import dev.pixeldeck.client.data.WeatherUiState
+import dev.pixeldeck.client.model.DeckButton
+import dev.pixeldeck.client.model.DeckConfigPayload
 import dev.pixeldeck.client.model.MediaCommandType
 import dev.pixeldeck.client.model.MediaStatePayload
 import dev.pixeldeck.client.model.SystemMetricsPayload
-import dev.pixeldeck.client.ui.components.MascotCompanionCard
+import dev.pixeldeck.client.ui.components.DeskCommandCenterColumn
 import dev.pixeldeck.client.ui.theme.OledColors
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -91,7 +93,7 @@ fun StandByScreen(
     serverName: String,
     metrics: SystemMetricsPayload,
     mediaState: MediaStatePayload,
-    notificationsCount: Int,
+    deckConfig: DeckConfigPayload,
     weatherState: WeatherUiState,
     tickerItems: List<MarketTickerItem>,
     cpuHistory: List<Float>,
@@ -99,9 +101,16 @@ fun StandByScreen(
     netHistory: List<Float>,
     isPortrait: Boolean,
     onMediaCommand: (MediaCommandType) -> Unit,
-    onClearAllNotifications: () -> Unit,
+    onTriggerQuickButton: (DeckButton) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val quickButtons = remember(deckConfig) {
+        deckConfig.pages.firstOrNull()?.buttons
+            ?.sortedBy { it.slotIndex }
+            ?.take(4)
+            .orEmpty()
+    }
+
     if (isPortrait) {
         Column(
             modifier = modifier
@@ -133,25 +142,23 @@ fun StandByScreen(
                     )
                 }
 
-                MascotCompanionCard(
+                DeskCommandCenterColumn(
                     metrics = metrics,
                     mediaState = mediaState,
-                    notificationsCount = notificationsCount,
+                    quickButtons = quickButtons,
                     onMediaCommand = onMediaCommand,
-                    onClearAllNotifications = onClearAllNotifications,
+                    onTriggerQuickButton = onTriggerQuickButton,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(220.dp)
+                        .height(270.dp)
                 )
 
                 HardwareTelemetryPanel(
                     serverName = serverName,
                     metrics = metrics,
-                    mediaState = mediaState,
                     cpuHistory = cpuHistory,
                     ramHistory = ramHistory,
                     netHistory = netHistory,
-                    onMediaCommand = onMediaCommand,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -165,7 +172,6 @@ fun StandByScreen(
                 .padding(start = 10.dp, end = 12.dp, top = 10.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // 3-Column Dashboard matching the reference layout on pure OLED black
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -175,7 +181,7 @@ fun StandByScreen(
                 // Column 1: Clock + Weather
                 Column(
                     modifier = Modifier
-                        .weight(0.95f)
+                        .weight(0.90f)
                         .fillMaxHeight(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -193,34 +199,31 @@ fun StandByScreen(
                     )
                 }
 
-                // Column 2: Animated Royal Bear Mascot + Speech Bubble + "Dile algo..."
-                MascotCompanionCard(
+                // Column 2: Now Playing + Audio Controls + 4 Quick Stream Deck Shortcuts
+                DeskCommandCenterColumn(
                     metrics = metrics,
                     mediaState = mediaState,
-                    notificationsCount = notificationsCount,
+                    quickButtons = quickButtons,
                     onMediaCommand = onMediaCommand,
-                    onClearAllNotifications = onClearAllNotifications,
+                    onTriggerQuickButton = onTriggerQuickButton,
                     modifier = Modifier
-                        .weight(0.95f)
+                        .weight(1.08f)
                         .fillMaxHeight()
                 )
 
-                // Column 3: Hardware Telemetry (2 Circular Gauges + 2x2 Sparkline Grid)
+                // Column 3: Hardware Telemetry (2 Circular Gauges + 2x2 Sparklines + Pomodoro)
                 HardwareTelemetryPanel(
                     serverName = serverName,
                     metrics = metrics,
-                    mediaState = mediaState,
                     cpuHistory = cpuHistory,
                     ramHistory = ramHistory,
                     netHistory = netHistory,
-                    onMediaCommand = onMediaCommand,
                     modifier = Modifier
-                        .weight(1.15f)
+                        .weight(1.08f)
                         .fillMaxHeight()
                 )
             }
 
-            // Bottom Live Crypto Marquee Ticker
             MarketTickerStrip(items = tickerItems)
         }
     }
@@ -420,14 +423,11 @@ private fun WeatherCompactCard(
 private fun HardwareTelemetryPanel(
     serverName: String,
     metrics: SystemMetricsPayload,
-    mediaState: MediaStatePayload,
     cpuHistory: List<Float>,
     ramHistory: List<Float>,
     netHistory: List<Float>,
-    onMediaCommand: (MediaCommandType) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val haptic = LocalHapticFeedback.current
     val ramPct = if (metrics.ramTotalGb > 0) {
         ((metrics.ramUsedGb / metrics.ramTotalGb) * 100.0).coerceIn(0.0, 100.0)
     } else 0.0
@@ -542,55 +542,92 @@ private fun HardwareTelemetryPanel(
                         .height(64.dp)
                 )
 
-                // Quick Media & Mic tile
-                Row(
+                // Quick 1-tap Pomodoro tile
+                PomodoroMiniTile(
                     modifier = Modifier
                         .weight(1f)
                         .height(64.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF0E1117))
-                        .border(0.5.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(14.dp))
-                        .padding(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(OledColors.IosCyan.copy(alpha = 0.16f))
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onMediaCommand(MediaCommandType.PLAY_PAUSE)
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (mediaState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = "Play/Pause",
-                            tint = OledColors.IosCyan,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(if (metrics.isMicMuted) OledColors.IosRed.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.06f))
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onMediaCommand(MediaCommandType.MUTE_MIC)
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (metrics.isMicMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
-                            contentDescription = "Mic",
-                            tint = if (metrics.isMicMuted) OledColors.IosRed else OledColors.TextSecondary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PomodoroMiniTile(modifier: Modifier = Modifier) {
+    val haptic = LocalHapticFeedback.current
+    var remainingSec by remember { mutableIntStateOf(25 * 60) }
+    var isRunning by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isRunning) {
+        while (isRunning && remainingSec > 0) {
+            delay(1_000L)
+            remainingSec -= 1
+            if (remainingSec == 0) {
+                isRunning = false
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
+        }
+    }
+
+    val formatted = String.format(Locale.US, "%02d:%02d", remainingSec / 60, remainingSec % 60)
+
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF0E1117))
+            .border(
+                0.5.dp,
+                if (isRunning) OledColors.IosOrange.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.06f),
+                RoundedCornerShape(14.dp)
+            )
+            .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                if (remainingSec == 0) remainingSec = 25 * 60
+                isRunning = !isRunning
+            }
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.Timer,
+                    contentDescription = null,
+                    tint = if (isRunning) OledColors.IosOrange else OledColors.TextTertiary,
+                    modifier = Modifier.size(11.dp)
+                )
+                Text("ENFOQUE", color = OledColors.TextTertiary, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+            }
+            Text(
+                text = formatted,
+                color = if (isRunning) OledColors.IosOrange else OledColors.TextPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                imageVector = if (isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                contentDescription = "Iniciar/Pausar",
+                tint = if (isRunning) OledColors.IosOrange else OledColors.IosCyan,
+                modifier = Modifier.size(20.dp)
+            )
+            if (remainingSec < 25 * 60) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = "Reiniciar",
+                    tint = OledColors.TextTertiary,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            isRunning = false
+                            remainingSec = 25 * 60
+                        }
+                )
             }
         }
     }
